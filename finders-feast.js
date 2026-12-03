@@ -1,0 +1,432 @@
+// ============================================================
+// 饥荒《寻宝盛宴》解谜脚本
+// 活动页：https://findersfeast.klei.com/
+// ------------------------------------------------------------
+// 用法
+//   1. 登录 Klei 账号，打开活动页
+//   2. 按 F12（或 Ctrl+Shift+I）打开开发者工具，切到 Console / 控制台
+//   3. 全选本文件内容复制，粘进控制台，回车加载
+//   4. 输入 auto() 回车，等日志停在「全流程结束」
+//
+// auto() 
+//   ① 关闭再打开桌上的卷轴，取当天提示
+//   ② 清掉当天目标：认识的日子按贴图直接清，没见过的日子自动逐个试探
+//      场景里的物件，谁有反应就点到它不再变化
+//   ③ 点弹出的礼物图标回到圣诞桌，再点今日礼物盒
+//
+// 常用指令
+//   auto()     自动
+//   next()     走一步
+//   list()     查看步骤
+//   jumpTo(n)  跳到第 n 步
+//   stop()     紧急停止
+//   check()    环境自检
+//   sweep()    
+//   scan()     列出物件分组
+//
+// 使用注意
+//   · 页面需保持在前台。可以拖成独立小窗口挂着，被其他窗口遮挡没关系，
+//     但不要最小化，也不要切到同一窗口的其他标签页，否则浏览器会限制计时
+//   · 页面若自行刷新，脚本会消失，重新粘贴再运行即可；已点掉的目标不会重复点
+//   · 全扫模式耗时较长，日志会滚动打印进度
+//   · 活动页改版后脚本可能失效
+//
+// 仅供学习交流，使用风险自行承担
+// ============================================================
+
+(function () {
+  'use strict';
+
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const log = (...a) => console.log('%c[寻宝盛宴]', 'color:#c0392b;font-weight:bold', ...a);
+  const ok = (...a) => console.log('%c[寻宝盛宴]', 'color:#27ae60;font-weight:bold', ...a);
+  const warn = (...a) => console.warn('%c[寻宝盛宴]', 'color:#e67e22;font-weight:bold', ...a);
+
+  // ---------------------------------------------------------------- 配置
+  const CFG = {
+    settle: 2500,            // 等服务器刷新 DOM 的上限
+    maxClicks: 16,           // 单物件上限（木箱实际 2~7 下）
+  };
+
+  // 提示标识 → 目标物件贴图哈希。每天新增时在这里加一行即可（HintKey 跑 refreshHint() 会打印）
+  const HANDLERS = {
+    'beachcrates-hint':     { hash: '594DB595', label: '沙滩木箱' },
+    'pickableberries-hint': { hash: 'DC2CEB0F', label: '浆果丛' },
+  };
+
+  // ---------------------------------------------------------------- 中断熔断
+  let running = true;
+  function checkStop() { if (!running) { const e = new Error('INTERRUPTED'); e.isStop = true; throw e; } }
+
+  // ---------------------------------------------------------------- 基础
+  const hashOf = el => (el.getAttribute('style') || '').match(/static\/([A-Z0-9]{8})/)?.[1] || '';
+  const pool = () => [...document.querySelectorAll('.dynamic-element')];
+  const byHash = p => pool().filter(e => hashOf(e).startsWith(p));
+  const hintLines = () => [...document.querySelectorAll('#scroll-line-container .scroll-line')].map(e => e.textContent).join(' / ');
+
+  // clickAt 在浏览器坐标派发完整点击链，落到 .panel-background，由页面自己发 /Clickamajob
+  function clickAt(cx, cy) {
+    const stack = document.elementsFromPoint(cx, cy) || [];
+    const target = stack.find(e => e.classList && (e.classList.contains('dynamic-element') || e.classList.contains('panel-background')))
+      || document.querySelector('.panel-background');
+    if (!target) return false;
+    const o = { bubbles: true, cancelable: true, clientX: cx, clientY: cy, view: window, button: 0, pointerId: 1, isPrimary: true, pointerType: 'mouse' };
+    target.dispatchEvent(new PointerEvent('pointerdown', { ...o, buttons: 1 }));
+    target.dispatchEvent(new MouseEvent('mousedown', { ...o, buttons: 1 }));
+    target.dispatchEvent(new PointerEvent('pointerup', { ...o, buttons: 0 }));
+    target.dispatchEvent(new MouseEvent('mouseup', { ...o, buttons: 0 }));
+    target.dispatchEvent(new MouseEvent('click', { ...o, buttons: 0 }));
+    return true;
+  }
+
+  async function clickElement(el, fx = 0.5, fy = 0.5) {
+    el.scrollIntoView({ block: 'center', inline: 'center' });
+    await sleep(120);
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return false;
+    return clickAt(r.x + r.width * fx, r.y + r.height * fy);
+  }
+
+  // waitReady 等页面的 loading 类出现再消失，避免抢在服务器回包前继续点
+  async function waitReady(appear = 400, timeout = CFG.settle) {
+    const t0 = Date.now();
+    while (!document.body.classList.contains('loading') && Date.now() - t0 < appear) await sleep(40);
+    while (document.body.classList.contains('loading') && Date.now() - t0 < timeout) await sleep(40);
+  }
+
+  async function waitFor(fn, timeout = CFG.settle, step = 80) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < timeout) { if (fn()) return true; await sleep(step); }
+    return !!fn();
+  }
+
+  // ---------------------------------------------------------------- 提示
+  // hookScroll 截获卷轴渲染请求，拿到服务器给的 HintKey / HintText（比读文字可靠）
+  let lastHint = null;
+  // 注意：引擎模块是 const 声明，挂在全局词法环境而不是 window 属性上，
+  // 所以必须用裸标识符取，不能写 window.findersfeast2026Scroll
+  function scrollModule() {
+    try {
+      if (typeof findersfeast2026Scroll !== 'undefined') return findersfeast2026Scroll;
+    } catch (e) { /* 未定义 */ }
+    return window.findersfeast2026Scroll || null;
+  }
+  function hookScroll() {
+    const mod = scrollModule();
+    if (!mod) return false;
+    if (mod.__ffHooked) return true;
+    const orig = mod.render;
+    mod.render = function (req) { lastHint = req; return orig.apply(this, arguments); };
+    mod.__ffHooked = true;
+    return true;
+  }
+  const currentHintKey = () => (lastHint && lastHint.HintKey) || '';
+
+  // closeScroll 关掉卷轴面板；卷轴开着会盖住地图，点地图会打到卷轴上
+  async function closeScroll() {
+    const p = document.getElementById('openscroll');
+    if (!p || p.dataset.visible !== 'true') return false;
+    if (typeof window.onClickClose !== 'function') return false;
+    window.onClickClose({ currentTarget: document.querySelector('.panel-background') });
+    await waitFor(() => (document.getElementById('openscroll') || {}).dataset?.visible !== 'true', 2500);
+    return true;
+  }
+
+  // refreshHint 关卷轴再打开，刷新当天提示
+  async function refreshHint() {
+    hookScroll();
+    await closeScroll();
+    const sc = document.getElementById('scroll');
+    if (!sc) { warn('找不到纸卷 #scroll，页面可能没加载完'); return ''; }
+    await clickElement(sc);
+    await waitFor(() => (document.getElementById('openscroll') || {}).dataset?.visible === 'true' && hintLines().length > 0, 4000);
+    const key = currentHintKey();
+    log('当天提示' + (key ? '（' + key + '）' : '') + '：' + hintLines());
+    if (!key) warn('没抓到 HintKey，只能按文字判断');
+    return key || hintLines();
+  }
+
+  async function nextHint() {
+    const btn = document.getElementById('arrow-right');
+    if (!btn || btn.style.display === 'none' || btn.disabled) { log('已是最后一条提示：' + hintLines()); return; }
+    const before = hintLines();
+    btn.click();
+    await waitFor(() => hintLines() !== before && hintLines().length > 0);
+    log('提示翻页' + (currentHintKey() ? '（' + currentHintKey() + '）' : '') + '：' + hintLines());
+  }
+
+  // ---------------------------------------------------------------- 清目标
+  // hitUntilChanged 反复点到贴图变化，返回实际点击次数（-1 表示到上限仍未变化）
+  async function hitUntilChanged(el) {
+    const id = el.id, start = hashOf(el);
+    for (let n = 1; n <= CFG.maxClicks; n++) {
+      checkStop();
+      const cur = document.getElementById(id);
+      if (!cur) return n - 1;
+      await clickElement(cur);
+      await waitReady();
+      const done = await waitFor(() => { const now = document.getElementById(id); return !now || hashOf(now) !== start; }, 1200);
+      if (done) return n;
+    }
+    return -1;
+  }
+
+  async function clearAll(prefix, label) {
+    await closeScroll();
+    const skip = new Set();
+    let guard = 0;
+    const total = byHash(prefix).length;
+    if (!total) { log(label + '：当前没有待处理对象'); return 0; }
+    log(label + '：待处理 ' + total + ' 个');
+    while (guard++ < 120) {
+      checkStop();
+      const el = byHash(prefix).find(e => !skip.has(e.id));
+      if (!el) break;
+      const n = await hitUntilChanged(el);
+      if (n < 0) { skip.add(el.id); warn(label + ' ' + el.id + ' 点 ' + CFG.maxClicks + ' 下未变化，跳过'); }
+      else log(label + ' 清掉一个（' + n + ' 下），剩 ' + byHash(prefix).length);
+      await sleep(120);
+    }
+    const left = byHash(prefix).length;
+    if (left) warn(label + ' 还剩 ' + left + ' 个（可能被遮挡或点空）'); else ok(label + ' 全部完成');
+    return left;
+  }
+
+  const crates = () => clearAll(HANDLERS['beachcrates-hint'].hash, '沙滩木箱');
+  const berries = () => clearAll(HANDLERS['pickableberries-hint'].hash, '浆果丛');
+
+  // ---------------------------------------------------------------- 扫描
+  const RESERVED = ['table', 'candle', 'inkpot', 'quill', 'scroll'];
+
+  function snapshot() {
+    const m = new Map();
+    for (const e of pool()) m.set(e.id, hashOf(e));
+    return m;
+  }
+
+  function diffCount(a, b) {
+    let n = 0;
+    for (const [id, h] of b) if (!a.has(id) || a.get(id) !== h) n++;
+    for (const [id] of a) if (!b.has(id)) n++;
+    return n;
+  }
+
+  // animating 有物件正在被"敲"，引擎会挂 squish/nudge 动画，这是命中信号
+  function animating() {
+    return pool().some(e => {
+      try { return e.getAnimations().some(a => a.id === 'squish' || a.id === 'nudge'); }
+      catch (err) { return false; }
+    });
+  }
+
+  // sweep 逐点扫秒，不依赖哈希
+  async function sweep(limit = 0) {
+    await closeScroll();
+    const t0 = Date.now();
+    let ids = pool().map(e => e.id).filter(id => !RESERVED.includes(id));
+    if (limit) ids = ids.slice(0, limit);
+    log('全扫开始：候选 ' + ids.length + ' 个，每个最多试 3 下，没反应的跳过');
+    let hits = 0, clicks = 0;
+    for (let i = 0; i < ids.length; i++) {
+      checkStop();
+      const id = ids[i];
+      let el = document.getElementById(id);
+      if (!el) continue;
+      let responded = false;
+      for (let probe = 0; probe < 3 && !responded; probe++) {
+        const before = snapshot();
+        await clickElement(el); clicks++;
+        const anim = animating();
+        await waitReady(300, 1400);
+        responded = anim || diffCount(before, snapshot()) > 0;
+        el = document.getElementById(id);
+        if (!el) break;
+      }
+      if (!responded) continue;
+      hits++;
+      log('有反应：' + id + '（扫到第 ' + (i + 1) + '/' + ids.length + ' 个）');
+      for (let k = 0; k < 12; k++) {
+        checkStop();
+        el = document.getElementById(id);
+        if (!el) break;
+        const before = snapshot();
+        await clickElement(el); clicks++;
+        const anim = animating();
+        await waitReady(300, 1400);
+        if (!(anim || diffCount(before, snapshot()) > 0)) break;
+      }
+      log(id + ' 处理完毕');
+    }
+    const secs = Math.round((Date.now() - t0) / 1000);
+    ok('全扫结束：有反应 ' + hits + ' 个，共点击 ' + clicks + ' 次，用时 ' + secs + ' 秒');
+    return { hits, clicks, secs };
+  }
+
+  // solveToday 按服务器给的 HintKey 找对应目标
+  async function solveToday() {
+    const key = currentHintKey();
+    if (!key) { warn('还没有提示标识，先 refreshHint()'); return; }
+    const h = HANDLERS[key];
+    if (h) { log('已知目标：' + h.label + '（快通道）'); return clearAll(h.hash, h.label); }
+    log('今天的目标没预置（' + key + '），走全扫，不需要改代码');
+    return sweep();
+  }
+
+  // ---------------------------------------------------------------- 领奖
+  function giftBoxOnTable() {
+    const table = document.getElementById('table');
+    if (!table) return null;
+    const tr = table.getBoundingClientRect();
+    const fixed = ['table', 'candle', 'inkpot', 'quill', 'scroll'];
+    return pool().find(e => {
+      if (fixed.includes(e.id)) return false;
+      const r = e.getBoundingClientRect();
+      const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+      return cx > tr.x - 120 && cx < tr.right + 120 && cy > tr.y - 170 && cy < tr.bottom + 80;
+    }) || null;
+  }
+
+  async function claim() {
+    const panel = document.getElementById('opengift');
+    if (panel && getComputedStyle(panel).display !== 'none') {
+      const tab = document.getElementById('gift-tab');
+      if (tab) { tab.click(); await sleep(800); }
+    }
+    const box = giftBoxOnTable();
+    if (!box) { log('桌上没找到礼物盒（今天可能已领，或还没解锁）'); return false; }
+    await clickElement(box);
+    await waitReady();
+    await sleep(500);
+    log('已点今日礼物盒：' + box.id);
+    return true;
+  }
+
+  // ---------------------------------------------------------------- 自检 / 扫描
+  function check() {
+    const env = {
+      url: location.href,
+      viewport: innerWidth + 'x' + innerHeight,
+      dpr: devicePixelRatio,
+      visibility: document.visibilityState,
+      panel: !!document.querySelector('.panel-background'),
+      page: document.body.getAttribute('page'),
+      total: pool().length,
+      hintKey: currentHintKey() || '(未抓到)',
+      crates: byHash(HANDLERS['beachcrates-hint'].hash).length,
+      berries: byHash(HANDLERS['pickableberries-hint'].hash).length,
+    };
+    console.table(env);
+    if (env.visibility !== 'visible') warn('标签页在后台，计时会被限流，请切到前台');
+    if (!env.panel) warn('找不到 .panel-background，页面没加载完或已改版');
+    return env;
+  }
+
+  function scan() {
+    const m = {};
+    for (const e of pool()) m[hashOf(e)] = (m[hashOf(e)] || 0) + 1;
+    const rows = Object.entries(m).sort((a, b) => b[1] - a[1]).map(([hash, count]) => ({ hash, count }));
+    console.table(rows);
+    return rows;
+  }
+
+  // probe 新一天的入口：打印 HintKey + 物件分组，并给出可直接粘贴的 HANDLERS 一行
+  function probe() {
+    const key = currentHintKey() || '(未抓到，先跑 refreshHint)';
+    const rows = scan();
+    log('今天的目标标识：' + key);
+    log('把下面这行加进 HANDLERS（hash 从上面的表格里挑，label 写中文名）：');
+    console.log("  '" + key + "': { hash: '" + ((rows[0] && rows[0].hash) || 'XXXXXXXX') + "', label: '当天目标' },");
+    return { key, rows: rows.slice(0, 12) };
+  }
+
+  // ---------------------------------------------------------------- 调度器
+  const STAGES = [
+    { name: '刷新当天提示（关卷轴再打开）', run: refreshHint },
+    { name: '按提示清掉当天目标', run: solveToday },
+    { name: '领今日礼物（点礼物盒）', run: claim },
+  ];
+
+  const Controller = {
+    currentStage: 0,
+    isRunning: false,
+
+    list() {
+      console.log('\n步骤：');
+      STAGES.forEach((s, i) => console.log('  ' + (i + 1) + '. ' + s.name));
+      console.log('  jumpTo(n) 空降，next() 逐步，auto() 全自动\n');
+      return STAGES.map((s, i) => (i + 1) + '. ' + s.name);
+    },
+
+    async runStage(index) {
+      const stage = STAGES[index];
+      if (!stage) return false;
+      log('▶ 第 ' + (index + 1) + '/' + STAGES.length + ' 步：' + stage.name);
+      try {
+        await stage.run();
+        ok('✓ 第 ' + (index + 1) + ' 步完成');
+        return true;
+      } catch (e) {
+        if (e && e.isStop) { warn('已停止'); return false; }
+        warn('出错：' + (e && e.message ? e.message : e));
+        return false;
+      }
+    },
+
+    async next() {
+      if (this.isRunning) { warn('正在跑，先 stop()'); return; }
+      if (this.currentStage >= STAGES.length) { ok('所有步骤已完成'); return; }
+      this.isRunning = true; running = true;
+      try {
+        if (await this.runStage(this.currentStage)) this.currentStage++;
+        if (this.currentStage < STAGES.length) log('下一步：next() 或 auto()');
+      } finally { this.isRunning = false; }
+    },
+
+    async auto() {
+      if (this.isRunning) { warn('正在跑，先 stop()'); return; }
+      this.isRunning = true; running = true;
+      try {
+        if (document.visibilityState !== 'visible') warn('标签页不在前台，建议切回来再跑');
+        while (running && this.currentStage < STAGES.length) {
+          if (!await this.runStage(this.currentStage)) break;
+          this.currentStage++;
+          await sleep(400);
+        }
+        if (this.currentStage >= STAGES.length) ok('全流程结束，去 accounts.klei.com/account/transactions 看奖励是否到账');
+      } finally { this.isRunning = false; }
+    },
+
+    jumpTo(n) {
+      const idx = n - 1;
+      if (idx < 0 || idx >= STAGES.length) { warn('编号无效，可选 1-' + STAGES.length); return; }
+      this.currentStage = idx;
+      log('已跳到第 ' + n + ' 步：' + STAGES[idx].name + '（输入 next() 执行）');
+    },
+
+    stop() { running = false; this.isRunning = false; warn('已急停'); },
+  };
+
+  window.list = () => Controller.list();
+  window.next = () => Controller.next();
+  window.auto = () => Controller.auto();
+  window.jumpTo = n => Controller.jumpTo(n);
+  window.stop = () => Controller.stop();
+  window.check = check;
+  window.scan = scan;
+  window.probe = probe;
+  window.refreshHint = refreshHint;
+  window.closeScroll = closeScroll;
+  window.nextHint = nextHint;
+  window.solveToday = solveToday;
+  window.sweep = sweep;
+  window.claim = claim;
+  window.crates = crates;
+  window.berries = berries;
+  window.ffhandlers = HANDLERS;
+  window.ffcfg = CFG;
+  window.fflastHint = () => lastHint;
+
+  hookScroll();
+  log('v5 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / refreshHint() / solveToday() / claim()');
+  if (document.visibilityState !== 'visible') warn('当前标签页在后台，请切到前台再跑');
+})();
