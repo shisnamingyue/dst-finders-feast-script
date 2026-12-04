@@ -262,10 +262,52 @@
     return { hits, clicks, secs };
   }
 
+  // 两步任务：把东西从 A 挪到 B（第 3 天就是把蛋捡起来放进空窝）
+  const PAIRS = {
+    'tallbirdeggs-hint': { pick: 'B95A3769', place: '8583FA9A', label: '高脚鸟蛋 → 空窝' },
+  };
+
+  // deliverPair 先点物件拿起来，再点 250px 外的空位放下
+  async function deliverPair(cfg) {
+    await closeScroll();
+    let done = 0;
+    for (let round = 0; round < 40; round++) {
+      checkStop();
+      const items = byHash(cfg.pick);
+      if (!items.length || !byHash(cfg.place).length) break;
+      const item = items[0];
+      item.scrollIntoView({ block: 'center', inline: 'center' });
+      await sleep(250);
+      const ir = item.getBoundingClientRect();
+      const ix = ir.x + ir.width / 2, iy = ir.y + ir.height / 2;
+      await clickAt(ix, iy);
+      await waitReady(300, 1600);
+      await sleep(600);
+      if (byHash(cfg.pick).length === items.length) { warn(cfg.label + '：第 ' + (round + 1) + ' 个没拿起来'); continue; }
+      const slot = byHash(cfg.place).find(n => {
+        const r = n.getBoundingClientRect();
+        return Math.hypot(r.x + r.width / 2 - ix, r.y + r.height / 2 - iy) > 250;
+      }) || byHash(cfg.place)[0];
+      if (!slot) break;
+      slot.scrollIntoView({ block: 'center', inline: 'center' });
+      await sleep(250);
+      const sr = slot.getBoundingClientRect();
+      await clickAt(sr.x + sr.width / 2, sr.y + sr.height / 2);
+      await waitReady(300, 1800);
+      await sleep(600);
+      done++;
+      log(cfg.label + ' 完成 ' + done + ' 组，剩余 ' + byHash(cfg.pick).length);
+    }
+    const left = byHash(cfg.pick).length;
+    if (left) warn(cfg.label + ' 还剩 ' + left + ' 个'); else ok(cfg.label + ' 全部送回去（' + done + ' 组）');
+    return done;
+  }
+
   // solveToday 按服务器给的 HintKey 找对应目标
   async function solveToday() {
     const key = currentHintKey();
     if (!key) { warn('还没有提示标识，先 refreshHint()'); return; }
+    if (PAIRS[key]) { log('今天是两步任务：' + PAIRS[key].label); return deliverPair(PAIRS[key]); }
     const h = HANDLERS[key];
     if (h) { log('已知目标：' + h.label + '（快通道）'); return clearAll(h.hash, h.label); }
     log('今天的目标没预置（' + key + '），走全扫，不需要改代码');
