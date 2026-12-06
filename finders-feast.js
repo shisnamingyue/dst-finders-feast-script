@@ -52,6 +52,7 @@
   const HANDLERS = {
     'beachcrates-hint':     { hash: '594DB595', label: '沙滩木箱' },
     'pickableberries-hint': { hash: 'DC2CEB0F', label: '浆果丛' },
+    'rabbitholes-hint':     { hash: 'EB3DE215', label: '兔子' },
   };
 
   // ---------------------------------------------------------------- 中断熔断
