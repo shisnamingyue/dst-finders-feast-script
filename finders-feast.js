@@ -263,6 +263,49 @@
     return { hits, clicks, secs };
   }
 
+  // 多敲任务：同一物件连点 N 下才生效（第 6 天：姜饼屋的门敲三下才开）
+  const KNOCKS = {
+    'gingerbread-hint': {
+      houses: ['47D8181A', '126B0595', 'E3F1BFFA', '1DAADB20'],
+      spots: [[0.49, 0.85], [0.45, 0.8], [0.55, 0.8], [0.5, 0.9]],
+      knocks: 3,
+      label: '姜饼屋的门',
+    },
+  };
+
+  // knockAll 每栋屋子连敲三下；门的位置因贴图而异，失败就换下一个落点
+  async function knockAll(cfg) {
+    await closeScroll();
+    let done = 0;
+    for (let guard = 0; guard < 40; guard++) {
+      checkStop();
+      const house = byHash(cfg.houses[0])[0]
+        || pool().find(e => cfg.houses.includes(hashOf(e)));
+      if (!house) break;
+      house.scrollIntoView({ block: 'center', inline: 'center' });
+      await sleep(300);
+      const r = house.getBoundingClientRect();
+      const start = hashOf(house);
+      const id = house.id;
+      let opened = false;
+      for (const s of cfg.spots) {
+        for (let k = 0; k < cfg.knocks; k++) {
+          checkStop();
+          await clickAt(r.x + r.width * s[0], r.y + r.height * s[1]);
+          await waitReady(300, 1500);
+          await sleep(500);
+        }
+        const cur = document.getElementById(id);
+        if (!cur || hashOf(cur) !== start) { opened = true; break; }
+      }
+      if (!opened) { warn(cfg.label + '：' + id + ' 敲不开，跳过'); break; }
+      done++;
+      log(cfg.label + ' 打开 ' + done + ' 扇');
+    }
+    if (done) ok(cfg.label + ' 共打开 ' + done + ' 扇'); else warn(cfg.label + ' 没有可敲的门');
+    return done;
+  }
+
   // 两步任务：把东西从 A 挪到 B（第 3 天就是把蛋捡起来放进空窝）
   const PAIRS = {
     'tallbirdeggs-hint': { pick: 'B95A3769', place: '8583FA9A', label: '高脚鸟蛋 → 空窝' },
@@ -308,6 +351,7 @@
   async function solveToday() {
     const key = currentHintKey();
     if (!key) { warn('还没有提示标识，先 refreshHint()'); return; }
+    if (KNOCKS[key]) { log('今天是多敲任务：' + KNOCKS[key].label); return knockAll(KNOCKS[key]); }
     if (PAIRS[key]) { log('今天是两步任务：' + PAIRS[key].label); return deliverPair(PAIRS[key]); }
     const h = HANDLERS[key];
     if (h) { log('已知目标：' + h.label + '（快通道）'); return clearAll(h.hash, h.label); }
