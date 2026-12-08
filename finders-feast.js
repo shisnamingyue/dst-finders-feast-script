@@ -263,6 +263,43 @@
     return { hits, clicks, secs };
   }
 
+  // 采矿任务：先捡镐子，再敲金矿；镐子有耐久，停了就在原地重新捡（第 8 天）
+  const MINING = {
+    'goldveins-hint': { tool: '07F3DD65', rocks: ['3B46838A', 'BF417195', 'E9B5E512'], label: '金矿' },
+  };
+
+  // mineAll 循环：有镐子就敲矿，敲不动就回去捡镐子，直到没有金矿
+  async function mineAll(cfg) {
+    await closeScroll();
+    let broken = 0, repicked = 0;
+    for (let guard = 0; guard < 80; guard++) {
+      checkStop();
+      const rocks = pool().filter(e => cfg.rocks.includes(hashOf(e)));
+      if (!rocks.length) break;
+      const rock = rocks[0];
+      const id = rock.id;
+      let moved = false;
+      for (let k = 0; k < 14; k++) {
+        checkStop();
+        const cur = document.getElementById(id);
+        if (!cur) { moved = true; break; }
+        const before = hashOf(cur);
+        await clickElement(cur);
+        await waitReady(300, 1400);
+        await sleep(600);
+        const now = document.getElementById(id);
+        if (!now || hashOf(now) !== before) { moved = true; break; }
+      }
+      if (moved) { broken++; log(cfg.label + ' 敲开 ' + broken + ' 个，剩 ' + (pool().filter(e => cfg.rocks.includes(hashOf(e))).length)); continue; }
+      const tool = pool().find(e => hashOf(e) === cfg.tool);
+      if (tool) { await clickElement(tool); await waitReady(300, 1600); await sleep(700); repicked++; log('重新捡起镐子（第 ' + repicked + ' 次）'); continue; }
+      warn(cfg.label + '：敲不动也没找到镐子，停下'); break;
+    }
+    const left = pool().filter(e => cfg.rocks.includes(hashOf(e))).length;
+    if (left) warn(cfg.label + ' 还剩 ' + left + ' 个'); else ok(cfg.label + ' 全部采完（' + broken + ' 个）');
+    return broken;
+  }
+
   // 多敲任务：同一物件连点 N 下才生效（第 6 天：姜饼屋的门敲三下才开）
   const KNOCKS = {
     'gingerbread-hint': {
@@ -351,6 +388,7 @@
   async function solveToday() {
     const key = currentHintKey();
     if (!key) { warn('还没有提示标识，先 refreshHint()'); return; }
+    if (MINING[key]) { log('今天是采矿任务：' + MINING[key].label); return mineAll(MINING[key]); }
     if (KNOCKS[key]) { log('今天是多敲任务：' + KNOCKS[key].label); return knockAll(KNOCKS[key]); }
     if (PAIRS[key]) { log('今天是两步任务：' + PAIRS[key].label); return deliverPair(PAIRS[key]); }
     const h = HANDLERS[key];
