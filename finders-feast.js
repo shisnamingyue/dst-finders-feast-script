@@ -263,6 +263,35 @@
     return { hits, clicks, secs };
   }
 
+  // 树桩任务：把地图上的圆木/树桩逐个连点三下，蜘蛛藏在里面（第 9 天）
+  const LOGS = {
+    'spiderlogs-hint': { hashes: ['B18AA679', '62DEE3DC', '2BE35C88'], knocks: 3, label: '圆木/树桩' },
+  };
+
+  // knockLogs 对每根圆木连点 N 下，不判断贴图变化（命中计数在服务器侧）
+  async function knockLogs(cfg) {
+    await closeScroll();
+    let done = 0;
+    for (const h of cfg.hashes) {
+      const list = byHash(h);
+      for (const e of list) {
+        checkStop();
+        const id = e.id;
+        for (let k = 0; k < cfg.knocks; k++) {
+          const cur = document.getElementById(id);
+          if (!cur) break;
+          await clickElement(cur);
+          await waitReady(300, 1500);
+          await sleep(600);
+        }
+        done++;
+        log(cfg.label + ' 处理 ' + done);
+      }
+    }
+    ok(cfg.label + ' 全部敲过（' + done + ' 根）');
+    return done;
+  }
+
   // 采矿任务：先捡镐子，再敲金矿；镐子有耐久，停了就在原地重新捡（第 8 天）
   const MINING = {
     'goldveins-hint': { tool: '07F3DD65', rocks: ['3B46838A', 'BF417195', 'E9B5E512'], label: '金矿' },
@@ -388,6 +417,7 @@
   async function solveToday() {
     const key = currentHintKey();
     if (!key) { warn('还没有提示标识，先 refreshHint()'); return; }
+    if (LOGS[key]) { log('今天是树桩任务：' + LOGS[key].label); return knockLogs(LOGS[key]); }
     if (MINING[key]) { log('今天是采矿任务：' + MINING[key].label); return mineAll(MINING[key]); }
     if (KNOCKS[key]) { log('今天是多敲任务：' + KNOCKS[key].label); return knockAll(KNOCKS[key]); }
     if (PAIRS[key]) { log('今天是两步任务：' + PAIRS[key].label); return deliverPair(PAIRS[key]); }
