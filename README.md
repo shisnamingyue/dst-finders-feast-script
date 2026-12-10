@@ -46,6 +46,7 @@
 | `gingerbread-hint` | 姜饼屋的门 | 对着门的位置连点三下（点屋身不算） |
 | `goldveins-hint` | 金矿 ×10 | 先捡镐子，再敲矿；镐子有耐久，敲不动就回去重捡 |
 | `spiderlogs-hint` | 圆木/树桩 | 每根连点三下，蜘蛛藏在里面 |
+| `snowballs-hint` | 雪球桶 ×9 | 每个点一下，雪球进包 |
 
 遇到表里没有的日子，`auto()` 会走全扫；也可以先 `refreshHint()` 看提示，再对照场景判断。
 
@@ -61,6 +62,7 @@
 | 12 月 7 日 | 剧情互动 +600 科雷点数 |
 | 12 月 8 日 | Candy Cane Campfire |
 | 12 月 9 日 | Gift-Mapping Station |
+| 12 月 10 日 | Festive Fluff Cat Cap |
 
 ## 原理
 
