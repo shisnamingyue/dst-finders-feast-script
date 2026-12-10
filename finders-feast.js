@@ -263,6 +263,29 @@
     return { hits, clicks, secs };
   }
 
+  // 收雪球任务：把装满雪球的桶逐个点一下，雪球进包（第 10 天）
+  const SNOWBALLS = {
+    'snowballs-hint': { buckets: ['24C94383'], label: '雪球桶' },
+  };
+
+  // collectSnow 逐个点桶，直到场景里没有桶
+  async function collectSnow(cfg) {
+    await closeScroll();
+    let done = 0;
+    for (let guard = 0; guard < 40; guard++) {
+      checkStop();
+      const el = pool().find(e => cfg.buckets.includes(hashOf(e)));
+      if (!el) break;
+      await clickElement(el, 0.5, 0.35);
+      await waitReady(300, 1500);
+      await sleep(700);
+      done++;
+    }
+    const left = pool().filter(e => cfg.buckets.includes(hashOf(e))).length;
+    if (left) warn(cfg.label + ' 还剩 ' + left + ' 个'); else ok(cfg.label + ' 全部收完（' + done + ' 个）');
+    return done;
+  }
+
   // 树桩任务：把地图上的圆木/树桩逐个连点三下，蜘蛛藏在里面（第 9 天）
   const LOGS = {
     'spiderlogs-hint': { hashes: ['B18AA679', '62DEE3DC', '2BE35C88'], knocks: 3, label: '圆木/树桩' },
@@ -417,6 +440,7 @@
   async function solveToday() {
     const key = currentHintKey();
     if (!key) { warn('还没有提示标识，先 refreshHint()'); return; }
+    if (SNOWBALLS[key]) { log('今天是收雪球任务：' + SNOWBALLS[key].label); return collectSnow(SNOWBALLS[key]); }
     if (LOGS[key]) { log('今天是树桩任务：' + LOGS[key].label); return knockLogs(LOGS[key]); }
     if (MINING[key]) { log('今天是采矿任务：' + MINING[key].label); return mineAll(MINING[key]); }
     if (KNOCKS[key]) { log('今天是多敲任务：' + KNOCKS[key].label); return knockAll(KNOCKS[key]); }
