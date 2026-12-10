@@ -263,6 +263,30 @@
     return { hits, clicks, secs };
   }
 
+  // 点灯任务：猪屋/小屋点一下亮灯，贴图从暗版换成亮版（第 11 天）
+  const LIGHTUP = {
+    'pighouses-hint': { dark: ['1BDBCB37'], lit: '27E4923A', label: '猪屋' },
+  };
+
+  // lightUp 逐个点没点亮的屋，直到场景里只剩亮版
+  async function lightUp(cfg) {
+    await closeScroll();
+    let done = 0;
+    for (let guard = 0; guard < 40; guard++) {
+      checkStop();
+      const el = pool().find(e => cfg.dark.includes(hashOf(e)));
+      if (!el) break;
+      await clickElement(el);
+      await waitReady(300, 1500);
+      await sleep(700);
+      done++;
+    }
+    const left = pool().filter(e => cfg.dark.includes(hashOf(e))).length;
+    const lit = cfg.lit ? byHash(cfg.lit).length : 0;
+    if (left) warn(cfg.label + ' 还有 ' + left + ' 间没亮'); else ok(cfg.label + ' 全部点亮（' + (lit || done) + ' 间）');
+    return done;
+  }
+
   // 收雪球任务：把装满雪球的桶逐个点一下，雪球进包（第 10 天）
   const SNOWBALLS = {
     'snowballs-hint': { buckets: ['24C94383'], label: '雪球桶' },
@@ -440,6 +464,7 @@
   async function solveToday() {
     const key = currentHintKey();
     if (!key) { warn('还没有提示标识，先 refreshHint()'); return; }
+    if (LIGHTUP[key]) { log('今天是点灯任务：' + LIGHTUP[key].label); return lightUp(LIGHTUP[key]); }
     if (SNOWBALLS[key]) { log('今天是收雪球任务：' + SNOWBALLS[key].label); return collectSnow(SNOWBALLS[key]); }
     if (LOGS[key]) { log('今天是树桩任务：' + LOGS[key].label); return knockLogs(LOGS[key]); }
     if (MINING[key]) { log('今天是采矿任务：' + MINING[key].label); return mineAll(MINING[key]); }
