@@ -263,6 +263,52 @@
     return { hits, clicks, secs };
   }
 
+  // 配对任务：每个蜂窝旁凑两只蜜蜂，判定按最近蜂窝归属（第 12 天）
+  const BEES = {
+    'beehives-hint': { hives: ['C79C01B0', 'D7ACB8A2'], bee: '8F19039C', want: 2, label: '蜂窝' },
+  };
+
+  // pairBees 反复点数量不对的蜂窝，直到每个蜂窝旁都有 want 只蜜蜂
+  async function pairBees(cfg) {
+    await closeScroll();
+    const pct = el => {
+      const s = el.getAttribute('style') || '';
+      const x = parseFloat((s.match(/left:\s*([\d.]+)%/) || [])[1]);
+      const y = parseFloat((s.match(/top:\s*([\d.]+)%/) || [])[1]);
+      return { x, y };
+    };
+    const survey = () => {
+      const hives = pool().filter(e => cfg.hives.includes(hashOf(e))).map(e => ({ id: e.id, p: pct(e) }));
+      const bees = pool().filter(e => hashOf(e) === cfg.bee).map(e => pct(e));
+      const counts = hives.map(() => 0);
+      for (const b of bees) {
+        let bi = 0, bd = 1e9;
+        hives.forEach((h, i) => { const d = Math.hypot(b.x - h.p.x, b.y - h.p.y); if (d < bd) { bd = d; bi = i; } });
+        counts[bi]++;
+      }
+      return { hives, counts };
+    };
+    const spots = [[0.45, 0.55], [0.3, 0.42], [0.5, 0.5], [0.55, 0.35]];
+    let si = 0;
+    for (let guard = 0; guard < 60; guard++) {
+      checkStop();
+      const { hives, counts } = survey();
+      if (!hives.length) break;
+      if (counts.every(n => n === cfg.want)) { ok(cfg.label + ' 全部凑齐（' + hives.length + ' 个）'); return hives.length; }
+      const idx = counts.findIndex(n => n !== cfg.want);
+      const el = document.getElementById(hives[idx].id);
+      if (!el) { warn(cfg.label + '：蜂窝 ' + hives[idx].id + ' 不见了'); return 0; }
+      const s = spots[si % spots.length];
+      si++;
+      await clickElement(el, s[0], s[1]);
+      await waitReady(300, 1500);
+      await sleep(700);
+      log(cfg.label + ' ' + counts.join('/'));
+    }
+    warn(cfg.label + ' 没凑齐：' + survey().counts.join('/'));
+    return 0;
+  }
+
   // 点灯任务：猪屋/小屋点一下亮灯，贴图从暗版换成亮版（第 11 天）
   const LIGHTUP = {
     'pighouses-hint': { dark: ['1BDBCB37'], lit: '27E4923A', label: '猪屋' },
@@ -464,6 +510,7 @@
   async function solveToday() {
     const key = currentHintKey();
     if (!key) { warn('还没有提示标识，先 refreshHint()'); return; }
+    if (BEES[key]) { log('今天是配对任务：' + BEES[key].label); return pairBees(BEES[key]); }
     if (LIGHTUP[key]) { log('今天是点灯任务：' + LIGHTUP[key].label); return lightUp(LIGHTUP[key]); }
     if (SNOWBALLS[key]) { log('今天是收雪球任务：' + SNOWBALLS[key].label); return collectSnow(SNOWBALLS[key]); }
     if (LOGS[key]) { log('今天是树桩任务：' + LOGS[key].label); return knockLogs(LOGS[key]); }
