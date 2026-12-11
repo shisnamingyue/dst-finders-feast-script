@@ -48,6 +48,7 @@
 | `spiderlogs-hint` | 圆木/树桩 | 每根连点三下，蜘蛛藏在里面 |
 | `snowballs-hint` | 雪球桶 ×9 | 每个点一下，雪球进包 |
 | `pighouses-hint` | 猪屋 ×7 | 每间点一下点亮窗户，贴图从暗版换成亮版 |
+| `beehives-hint` | 蜂窝 ×5 | 每个蜂窝点两下，凑够 2 只蜜蜂；蜂窝有 `C79C01B0` 和 `D7ACB8A2` 两种贴图 |
 
 遇到表里没有的日子，`auto()` 会走全扫；也可以先 `refreshHint()` 看提示，再对照场景判断。
 
@@ -63,6 +64,8 @@
 | 12 月 7 日 | 剧情互动 +600 科雷点数 |
 | 12 月 8 日 | Candy Cane Campfire |
 | 12 月 9 日 | Gift-Mapping Station |
+| 12 月 10 日 | Gingerbread Gramophone |
+| 12 月 11 日 | 通过探索获取线轴 +675 |
 | 12 月 10 日 | Festive Fluff Cat Cap |
 
 ## 原理
