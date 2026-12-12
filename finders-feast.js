@@ -263,6 +263,31 @@
     return { hits, clicks, secs };
   }
 
+  // 升级任务：同一只生物点一次换一档贴图，点到最终形态（第 13 天鱼人：趴→蹲→站）
+  const UPGRADE = {
+    'standingmerms-hint': { stages: ['F4B92939', '886D26E1'], final: 'A123E099', label: '鱼人' },
+  };
+
+  // standUp 循环点还没到最终形态的对象
+  async function standUp(cfg) {
+    await closeScroll();
+    let clicks = 0;
+    for (let guard = 0; guard < 40; guard++) {
+      checkStop();
+      const el = pool().find(e => cfg.stages.includes(hashOf(e)));
+      if (!el) break;
+      await clickElement(el);
+      await waitReady(300, 1500);
+      await sleep(900);
+      clicks++;
+      log(cfg.label + ' 点击 ' + clicks + ' 次，剩 ' + pool().filter(e => cfg.stages.includes(hashOf(e))).length);
+    }
+    const left = pool().filter(e => cfg.stages.includes(hashOf(e))).length;
+    const done = cfg.final ? byHash(cfg.final).length : 0;
+    if (left) warn(cfg.label + ' 还剩 ' + left + ' 只没点完'); else ok(cfg.label + ' 全部到位（' + done + ' 只）');
+    return clicks;
+  }
+
   // 配对任务：每个蜂窝旁凑两只蜜蜂，判定按最近蜂窝归属（第 12 天）
   const BEES = {
     'beehives-hint': { hives: ['C79C01B0', 'D7ACB8A2'], bee: '8F19039C', want: 2, label: '蜂窝' },
@@ -510,6 +535,7 @@
   async function solveToday() {
     const key = currentHintKey();
     if (!key) { warn('还没有提示标识，先 refreshHint()'); return; }
+    if (UPGRADE[key]) { log('今天是升级任务：' + UPGRADE[key].label); return standUp(UPGRADE[key]); }
     if (BEES[key]) { log('今天是配对任务：' + BEES[key].label); return pairBees(BEES[key]); }
     if (LIGHTUP[key]) { log('今天是点灯任务：' + LIGHTUP[key].label); return lightUp(LIGHTUP[key]); }
     if (SNOWBALLS[key]) { log('今天是收雪球任务：' + SNOWBALLS[key].label); return collectSnow(SNOWBALLS[key]); }
