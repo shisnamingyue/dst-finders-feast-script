@@ -49,6 +49,7 @@
 | `snowballs-hint` | 雪球桶 ×9 | 每个点一下，雪球进包 |
 | `pighouses-hint` | 猪屋 ×7 | 每间点一下点亮窗户，贴图从暗版换成亮版 |
 | `beehives-hint` | 蜂窝 ×5 | 每个蜂窝点两下，凑够 2 只蜜蜂；蜂窝有 `C79C01B0` 和 `D7ACB8A2` 两种贴图 |
+| `standingmerms-hint` | 鱼人 ×6 | 点一下换一档贴图：趴（`F4B92939`）→ 蹲（`886D26E1`）→ 站（`A123E099`），点到全部站立 |
 
 遇到表里没有的日子，`auto()` 会走全扫；也可以先 `refreshHint()` 看提示，再对照场景判断。
 
@@ -66,6 +67,7 @@
 | 12 月 9 日 | Gift-Mapping Station |
 | 12 月 10 日 | Gingerbread Gramophone |
 | 12 月 11 日 | 通过探索获取线轴 +675 |
+| 12 月 12 日 | Holiday Punch Table |
 | 12 月 10 日 | Festive Fluff Cat Cap |
 
 ## 原理
