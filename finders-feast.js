@@ -53,7 +53,13 @@
     'beachcrates-hint':     { hash: '594DB595', label: '沙滩木箱' },
     'pickableberries-hint': { hash: 'DC2CEB0F', label: '浆果丛' },
     'rabbitholes-hint':     { hash: 'EB3DE215', label: '兔子' },
+    'sleepinghounds-hint':  { hash: '92F59F5D', label: '睡着的猎犬' },   // 第 14 天
   };
+
+  // 站点有时不回 HintKey（第 14 天就是这样），只能靠提示文首句认目标
+  const HINTTEXT = [
+    { match: '鼻子湿漉漉', key: 'sleepinghounds-hint' },
+  ];
 
   // ---------------------------------------------------------------- 中断熔断
   let running = true;
@@ -533,8 +539,14 @@
 
   // solveToday 按服务器给的 HintKey 找对应目标
   async function solveToday() {
-    const key = currentHintKey();
-    if (!key) { warn('还没有提示标识，先 refreshHint()'); return; }
+    let key = currentHintKey();
+    if (!key) {
+      const t = hintLines();
+      const hit = HINTTEXT.find(x => t.includes(x.match));
+      if (!hit) { warn('还没有提示标识，先 refreshHint()'); return; }
+      key = hit.key;
+      warn('没抓到 HintKey，按提示文认成 ' + key);
+    }
     if (UPGRADE[key]) { log('今天是升级任务：' + UPGRADE[key].label); return standUp(UPGRADE[key]); }
     if (BEES[key]) { log('今天是配对任务：' + BEES[key].label); return pairBees(BEES[key]); }
     if (LIGHTUP[key]) { log('今天是点灯任务：' + LIGHTUP[key].label); return lightUp(LIGHTUP[key]); }
