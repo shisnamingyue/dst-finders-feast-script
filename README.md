@@ -68,10 +68,10 @@
 | 12 月 8 日 | Candy Cane Campfire |
 | 12 月 9 日 | Gift-Mapping Station |
 | 12 月 10 日 | Gingerbread Gramophone |
+| 12 月 10 日 | Festive Fluff Cat Cap |
 | 12 月 11 日 | 通过探索获取线轴 +675 |
 | 12 月 12 日 | Holiday Punch Table |
 | 12 月 13 日 | Festive Fireplace（火坑皮肤） |
-| 12 月 10 日 | Festive Fluff Cat Cap |
 
 ## 原理
 
