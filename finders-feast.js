@@ -59,6 +59,7 @@
   // 站点有时不回 HintKey（第 14 天就是这样），只能靠提示文首句认目标
   const HINTTEXT = [
     { match: '鼻子湿漉漉', key: 'sleepinghounds-hint' },
+    { match: '烤点零嘴', key: 'campfires-hint' },
   ];
 
   // ---------------------------------------------------------------- 中断熔断
@@ -343,6 +344,7 @@
   // 点灯任务：猪屋/小屋点一下亮灯，贴图从暗版换成亮版（第 11 天）
   const LIGHTUP = {
     'pighouses-hint': { dark: ['1BDBCB37'], lit: '27E4923A', label: '猪屋' },
+    'campfires-hint': { dark: ['C7BC4703'], lit: '64FEC2E3', label: '火堆' },   // 第 15 天
   };
 
   // lightUp 逐个点没点亮的屋，直到场景里只剩亮版
