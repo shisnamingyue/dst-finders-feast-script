@@ -60,6 +60,7 @@
   const HINTTEXT = [
     { match: '鼻子湿漉漉', key: 'sleepinghounds-hint' },
     { match: '烤点零嘴', key: 'campfires-hint' },
+    { match: '菇里菇怪', key: 'mushrooms-hint' },
   ];
 
   // ---------------------------------------------------------------- 中断熔断
@@ -389,6 +390,34 @@
     return done;
   }
 
+  // 采蘑菇任务：地图上单朵 E28341E0 和双朵 9F8EB8B7 两种棕色蘑菇，逐个点一下采走（第 16 天）
+  const MUSHROOMS = {
+    'mushrooms-hint': { hashes: ['9F8EB8B7', 'E28341E0'], label: '蘑菇' },
+  };
+
+  // pickMushrooms 逐个点未采的蘑菇，贴图变成残茬 D08E961A 才算采到
+  async function pickMushrooms(cfg) {
+    await closeScroll();
+    let done = 0;
+    for (let guard = 0; guard < 40; guard++) {
+      checkStop();
+      const el = pool().find(e => cfg.hashes.includes(hashOf(e)));
+      if (!el) break;
+      const id = el.id, before = hashOf(el);
+      await clickElement(el);
+      await waitReady(300, 1500);
+      await waitFor(() => { const now = document.getElementById(id); return !now || hashOf(now) !== before; }, 1500);
+      await sleep(350);
+      const now = document.getElementById(id);
+      if (!now || hashOf(now) === before) { warn(cfg.label + ' ' + id + ' 点了没反应，停下'); break; }
+      done++;
+      log(cfg.label + ' 采到第 ' + done + ' 个');
+    }
+    const left = pool().filter(e => cfg.hashes.includes(hashOf(e))).length;
+    if (left) warn(cfg.label + ' 还剩 ' + left + ' 个'); else ok(cfg.label + ' 全部采完（' + done + ' 个）');
+    return done;
+  }
+
   // 树桩任务：把地图上的圆木/树桩逐个连点三下，蜘蛛藏在里面（第 9 天）
   const LOGS = {
     'spiderlogs-hint': { hashes: ['B18AA679', '62DEE3DC', '2BE35C88'], knocks: 3, label: '圆木/树桩' },
@@ -552,6 +581,7 @@
     if (UPGRADE[key]) { log('今天是升级任务：' + UPGRADE[key].label); return standUp(UPGRADE[key]); }
     if (BEES[key]) { log('今天是配对任务：' + BEES[key].label); return pairBees(BEES[key]); }
     if (LIGHTUP[key]) { log('今天是点灯任务：' + LIGHTUP[key].label); return lightUp(LIGHTUP[key]); }
+    if (MUSHROOMS[key]) { log('今天是采蘑菇任务：' + MUSHROOMS[key].label); return pickMushrooms(MUSHROOMS[key]); }
     if (SNOWBALLS[key]) { log('今天是收雪球任务：' + SNOWBALLS[key].label); return collectSnow(SNOWBALLS[key]); }
     if (LOGS[key]) { log('今天是树桩任务：' + LOGS[key].label); return knockLogs(LOGS[key]); }
     if (MINING[key]) { log('今天是采矿任务：' + MINING[key].label); return mineAll(MINING[key]); }
