@@ -53,6 +53,7 @@
 | `standingmerms-hint` | 鱼人 ×6 | 点一下换一档贴图：趴（`F4B92939`）→ 蹲（`886D26E1`）→ 站（`A123E099`），点到全部站立 |
 | `sleepinghounds-hint` | 睡着的猎犬 ×6 | 每个点一下，狗保持趴着不动；HintKey 抓不到时用提示文首句「鼻子湿漉漉」认目标 |
 | `campfires-hint` | 火堆 ×8 | 每个点一下，熄灭版 `C7BC4703` 换成点燃版 `64FEC2E3`；HintKey 抓不到时用提示文首句「烤点零嘴」认目标 |
+| `mushrooms-hint` | 蘑菇 ×12（单朵 `E28341E0` ×6、双朵 `9F8EB8B7` ×6） | 每个点一下采走，贴图变成残茬 `D08E961A`；HintKey 抓不到时用提示文首句「菇里菇怪」认目标 |
 
 遇到表里没有的日子，`auto()` 会走全扫；也可以先 `refreshHint()` 看提示，再对照场景判断。
 
@@ -74,6 +75,7 @@
 | 12 月 12 日 | Holiday Punch Table |
 | 12 月 13 日 | Festive Fireplace（火坑皮肤） |
 | 12 月 14 日 | Pepperminted Garden Hoe（园艺锄皮肤） |
+| 12 月 15 日 | Pepperminted Axe（斧头皮肤） |
 
 ## 原理
 
