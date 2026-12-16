@@ -61,6 +61,7 @@
     { match: '鼻子湿漉漉', key: 'sleepinghounds-hint' },
     { match: '烤点零嘴', key: 'campfires-hint' },
     { match: '菇里菇怪', key: 'mushrooms-hint' },
+    { match: '一身乱毛', key: 'bearger-hint' },
   ];
 
   // ---------------------------------------------------------------- 中断熔断
@@ -418,6 +419,53 @@
     return done;
   }
 
+  // 熊獾任务：收集椰子、绳子、火药，点科学机器合成椰子炸弹，点炸弹惊醒熊獾（2026-12-16，第 15 期）
+  // 科学机器本身的贴图不变，以新出现的炸弹贴图为制作成功判据；炸弹引爆后消失，桌上出现礼物盒
+  const BEARGER = {
+    'bearger-hint': {
+      materials: ['131F78F6', 'B05D443C', 'B8AE8A65'],
+      machine: '0B8A5FAC',
+      bomb: '85F5C2B4',
+      label: '熊獾',
+    },
+  };
+
+  // wakeBearger 先收齐三种材料，再制作并引爆炸弹；每步以旧元素贴图变化或炸弹出现/消失验证
+  async function wakeBearger(cfg) {
+    await closeScroll();
+    for (const h of cfg.materials) {
+      checkStop();
+      const el = byHash(h)[0];
+      if (!el) { warn(cfg.label + ' 找不到材料 ' + h + '，停下'); return false; }
+      const id = el.id;
+      await clickElement(el);
+      await waitReady(300, 1800);
+      const got = await waitFor(() => { const now = document.getElementById(id); return !now || hashOf(now) !== h; }, 1800);
+      await sleep(350);
+      const now = document.getElementById(id);
+      if (!got || (now && hashOf(now) === h)) { warn(cfg.label + ' 材料 ' + h + ' 点了没反应，停下'); return false; }
+      log('收集 ' + h + (now ? ' → ' + hashOf(now) : ''));
+    }
+    if (!byHash(cfg.bomb).length) {
+      const machine = byHash(cfg.machine)[0];
+      if (!machine) { warn(cfg.label + ' 找不到科学机器，停下'); return false; }
+      await clickElement(machine);
+      await waitReady(300, 2500);
+      const made = await waitFor(() => byHash(cfg.bomb).length > 0, 5000);
+      await sleep(350);
+      if (!made) { warn(cfg.label + ' 点了科学机器但椰子炸弹没有出现，停下'); return false; }
+      log('科学机器制作出椰子炸弹 ' + cfg.bomb);
+    }
+    const bomb = byHash(cfg.bomb)[0];
+    await clickElement(bomb);
+    await waitReady(300, 4000);
+    const blasted = await waitFor(() => !byHash(cfg.bomb).length, 6000);
+    await sleep(500);
+    if (!blasted) { warn(cfg.label + ' 炸弹点了没消失，停下'); return false; }
+    ok(cfg.label + ' 被椰子炸弹惊醒，谜题已解锁');
+    return true;
+  }
+
   // 树桩任务：把地图上的圆木/树桩逐个连点三下，蜘蛛藏在里面（第 9 天）
   const LOGS = {
     'spiderlogs-hint': { hashes: ['B18AA679', '62DEE3DC', '2BE35C88'], knocks: 3, label: '圆木/树桩' },
@@ -582,6 +630,7 @@
     if (BEES[key]) { log('今天是配对任务：' + BEES[key].label); return pairBees(BEES[key]); }
     if (LIGHTUP[key]) { log('今天是点灯任务：' + LIGHTUP[key].label); return lightUp(LIGHTUP[key]); }
     if (MUSHROOMS[key]) { log('今天是采蘑菇任务：' + MUSHROOMS[key].label); return pickMushrooms(MUSHROOMS[key]); }
+    if (BEARGER[key]) { log('今天是叫醒熊獾任务：' + BEARGER[key].label); return wakeBearger(BEARGER[key]); }
     if (SNOWBALLS[key]) { log('今天是收雪球任务：' + SNOWBALLS[key].label); return collectSnow(SNOWBALLS[key]); }
     if (LOGS[key]) { log('今天是树桩任务：' + LOGS[key].label); return knockLogs(LOGS[key]); }
     if (MINING[key]) { log('今天是采矿任务：' + MINING[key].label); return mineAll(MINING[key]); }
