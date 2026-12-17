@@ -672,13 +672,18 @@
     const table = document.getElementById('table');
     if (!table) return null;
     const tr = table.getBoundingClientRect();
-    const fixed = ['table', 'candle', 'inkpot', 'quill', 'scroll'];
-    return pool().find(e => {
-      if (fixed.includes(e.id)) return false;
+    const fixed = ['table', 'candle', 'inkpot', 'quill', 'scroll', 'book'];
+    const list = pool();
+    // 礼盒由服务器在解谜后追加到动态元素末尾，倒序避免先命中桌上的 book 等旧物件
+    for (let i = list.length - 1; i >= 0; i--) {
+      const e = list[i];
+      if (fixed.includes(e.id) || getComputedStyle(e).display === 'none') continue;
       const r = e.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
       const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
-      return cx > tr.x - 120 && cx < tr.right + 120 && cy > tr.y - 170 && cy < tr.bottom + 80;
-    }) || null;
+      if (cx > tr.x - 120 && cx < tr.right + 120 && cy > tr.y - 170 && cy < tr.bottom + 80) return e;
+    }
+    return null;
   }
 
   async function claim() {
@@ -689,10 +694,11 @@
     }
     const box = giftBoxOnTable();
     if (!box) { log('桌上没找到礼物盒（今天可能已领，或还没解锁）'); return false; }
-    await clickElement(box);
+    const sent = await clickElement(box);
+    if (!sent) { warn('今日礼物盒点击未派发：' + box.id); return false; }
+    log('已点今日礼物盒：' + box.id);
     await waitReady();
     await sleep(500);
-    log('已点今日礼物盒：' + box.id);
     return true;
   }
 
@@ -757,7 +763,8 @@
       if (!stage) return false;
       log('▶ 第 ' + (index + 1) + '/' + STAGES.length + ' 步：' + stage.name);
       try {
-        await stage.run();
+        const result = await stage.run();
+        if (result === false) { warn('✗ 第 ' + (index + 1) + ' 步未完成'); return false; }
         ok('✓ 第 ' + (index + 1) + ' 步完成');
         return true;
       } catch (e) {
