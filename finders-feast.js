@@ -58,6 +58,7 @@
 
   // 站点有时不回 HintKey（第 14 天就是这样），只能靠提示文首句认目标
   const HINTTEXT = [
+    { match: '平原上面', key: 'beefalo-hint' },
     { match: '鼻子湿漉漉', key: 'sleepinghounds-hint' },
     { match: '烤点零嘴', key: 'campfires-hint' },
     { match: '菇里菇怪', key: 'mushrooms-hint' },
@@ -419,6 +420,29 @@
     return done;
   }
 
+  // 草垛救小牛：地图上的土黄草垛每只连点到贴图变成小牛即停（2026-12-17，第 16 期）
+  const BEEFALO = {
+    'beefalo-hint': { hay: 'E17848BF', calf: 'BE779703', label: '草垛救小牛' },
+  };
+
+  // freeCalves 复用逐次读到贴图变化即停的点击循环；结束后核对草垛清零且小牛数量到齐
+  async function freeCalves(cfg) {
+    await closeScroll();
+    const total = byHash(cfg.hay).length;
+    if (!total) {
+      const calves = byHash(cfg.calf).length;
+      if (calves) { ok(cfg.label + '：草垛已清，已有 ' + calves + ' 只小牛'); return calves; }
+      warn(cfg.label + '：找不到草垛 ' + cfg.hay + ' 或小牛 ' + cfg.calf + '，停下');
+      return 0;
+    }
+    log(cfg.label + '：待解救 ' + total + ' 只');
+    const left = await clearAll(cfg.hay, cfg.label);
+    const calves = byHash(cfg.calf).length;
+    if (!left && calves >= total) { ok(cfg.label + ' 已救出 ' + calves + ' 只小牛'); return calves; }
+    if (!left) warn(cfg.label + '：草垛已清但只见 ' + calves + ' 只小牛，核对页面');
+    return calves;
+  }
+
   // 熊獾任务：收集椰子、绳子、火药，点科学机器合成椰子炸弹，点炸弹惊醒熊獾（2026-12-16，第 15 期）
   // 科学机器本身的贴图不变，以新出现的炸弹贴图为制作成功判据；炸弹引爆后消失，桌上出现礼物盒
   const BEARGER = {
@@ -630,6 +654,7 @@
     if (BEES[key]) { log('今天是配对任务：' + BEES[key].label); return pairBees(BEES[key]); }
     if (LIGHTUP[key]) { log('今天是点灯任务：' + LIGHTUP[key].label); return lightUp(LIGHTUP[key]); }
     if (MUSHROOMS[key]) { log('今天是采蘑菇任务：' + MUSHROOMS[key].label); return pickMushrooms(MUSHROOMS[key]); }
+    if (BEEFALO[key]) { log('今天是草垛救小牛任务：' + BEEFALO[key].label); return freeCalves(BEEFALO[key]); }
     if (BEARGER[key]) { log('今天是叫醒熊獾任务：' + BEARGER[key].label); return wakeBearger(BEARGER[key]); }
     if (SNOWBALLS[key]) { log('今天是收雪球任务：' + SNOWBALLS[key].label); return collectSnow(SNOWBALLS[key]); }
     if (LOGS[key]) { log('今天是树桩任务：' + LOGS[key].label); return knockLogs(LOGS[key]); }
