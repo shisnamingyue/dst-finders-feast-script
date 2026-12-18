@@ -59,6 +59,7 @@
   // 站点有时不回 HintKey（第 14 天就是这样），只能靠提示文首句认目标
   const HINTTEXT = [
     { match: '平原上面', key: 'beefalo-hint' },
+    { match: '又大又吓人', key: 'treeguards-hint' },
     { match: '鼻子湿漉漉', key: 'sleepinghounds-hint' },
     { match: '烤点零嘴', key: 'campfires-hint' },
     { match: '菇里菇怪', key: 'mushrooms-hint' },
@@ -168,13 +169,13 @@
 
   // ---------------------------------------------------------------- 清目标
   // hitUntilChanged 反复点到贴图变化，返回实际点击次数（-1 表示到上限仍未变化）
-  async function hitUntilChanged(el) {
+  async function hitUntilChanged(el, clicker = clickElement) {
     const id = el.id, start = hashOf(el);
     for (let n = 1; n <= CFG.maxClicks; n++) {
       checkStop();
       const cur = document.getElementById(id);
       if (!cur) return n - 1;
-      await clickElement(cur);
+      await clicker(cur);
       await waitReady();
       const done = await waitFor(() => { const now = document.getElementById(id); return !now || hashOf(now) !== start; }, 1200);
       if (done) return n;
@@ -205,6 +206,48 @@
 
   const crates = () => clearAll(HANDLERS['beachcrates-hint'].hash, '沙滩木箱');
   const berries = () => clearAll(HANDLERS['pickableberries-hint'].hash, '浆果丛');
+
+  // 树人伪装在普通针叶树里：右上、右下各一棵 31F616EC，正左一棵 4F76BC72（2026-12-18）
+  const TREEGUARDS = {
+    'treeguards-hint': { hashes: ['31F616EC', '4F76BC72'], label: '针叶林树人' },
+  };
+
+  // 边缘物件有一截在视口外，取矩形与视口的可见交集中心，避开被裁掉的部位
+  async function clickVisiblePart(el) {
+    el.scrollIntoView({ block: 'center', inline: 'center' });
+    await sleep(160);
+    const r = el.getBoundingClientRect();
+    const pad = 8;
+    const left = Math.max(r.left, pad), right = Math.min(r.right, innerWidth - pad);
+    const top = Math.max(r.top, pad), bottom = Math.min(r.bottom, innerHeight - pad);
+    if (right - left < 2 || bottom - top < 2) return false;
+    return clickAt((left + right) / 2, (top + bottom) / 2);
+  }
+
+  async function tapTreeguards(cfg) {
+    await closeScroll();
+    const isTarget = e => cfg.hashes.includes(hashOf(e));
+    const initial = pool().filter(isTarget);
+    if (!initial.length) { log(cfg.label + '：当前没有待处理目标'); return 0; }
+    log(cfg.label + '：待处理 ' + initial.length + ' 棵');
+    let cleared = 0;
+    for (const el of initial) {
+      checkStop();
+      const id = el.id, start = hashOf(el);
+      const n = await hitUntilChanged(el, clickVisiblePart);
+      if (n > 0) {
+        cleared++;
+        log(cfg.label + ' 已处理 ' + cleared + ' 棵（' + n + ' 下）');
+      } else {
+        warn(cfg.label + ' ' + id + ' 点 ' + CFG.maxClicks + ' 下未变化，跳过（原贴图 ' + start + '）');
+      }
+      await sleep(120);
+    }
+    const left = pool().filter(isTarget).length;
+    if (left) warn(cfg.label + ' 还剩 ' + left + ' 棵待处理');
+    else ok(cfg.label + ' 全部处理（' + cleared + ' 棵）');
+    return left;
+  }
 
   // ---------------------------------------------------------------- 扫描
   const RESERVED = ['table', 'candle', 'inkpot', 'quill', 'scroll'];
@@ -661,6 +704,7 @@
     if (MINING[key]) { log('今天是采矿任务：' + MINING[key].label); return mineAll(MINING[key]); }
     if (KNOCKS[key]) { log('今天是多敲任务：' + KNOCKS[key].label); return knockAll(KNOCKS[key]); }
     if (PAIRS[key]) { log('今天是两步任务：' + PAIRS[key].label); return deliverPair(PAIRS[key]); }
+    if (TREEGUARDS[key]) { log('今天是树人任务：' + TREEGUARDS[key].label); return tapTreeguards(TREEGUARDS[key]); }
     const h = HANDLERS[key];
     if (h) { log('已知目标：' + h.label + '（快通道）'); return clearAll(h.hash, h.label); }
     log('今天的目标没预置（' + key + '），走全扫，不需要改代码');
@@ -824,6 +868,7 @@
   window.claim = claim;
   window.crates = crates;
   window.berries = berries;
+  window.treeguards = () => tapTreeguards(TREEGUARDS['treeguards-hint']);
   window.ffhandlers = HANDLERS;
   window.ffcfg = CFG;
   window.fflastHint = () => lastHint;
