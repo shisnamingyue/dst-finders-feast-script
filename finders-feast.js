@@ -58,6 +58,7 @@
 
   // 站点有时不回 HintKey（第 14 天就是这样），只能靠提示文首句认目标
   const HINTTEXT = [
+    { match: '那些泡泡', key: 'marshmerms-hint' },
     { match: '平原上面', key: 'beefalo-hint' },
     { match: '又大又吓人', key: 'treeguards-hint' },
     { match: '鼻子湿漉漉', key: 'sleepinghounds-hint' },
@@ -140,7 +141,11 @@
     if (!p || p.dataset.visible !== 'true') return false;
     if (typeof window.onClickClose !== 'function') return false;
     window.onClickClose({ currentTarget: document.querySelector('.panel-background') });
-    await waitFor(() => (document.getElementById('openscroll') || {}).dataset?.visible !== 'true', 2500);
+    const closed = await waitFor(() => (document.getElementById('openscroll') || {}).dataset?.visible !== 'true', 2500);
+    if (!closed) return false;
+    // 后台标签的隐藏动画可能不 finish，模块不会把 display 改回 none；直接收尾，避免卷轴遮罩挡住后续点击
+    p.style.display = 'none';
+    p.getAnimations().forEach(animation => animation.cancel());
     return true;
   }
 
@@ -683,6 +688,67 @@
     return done;
   }
 
+  // 沼泽泡泡任务：点破泡泡会露出窥视鱼人；若先冒出触手，再点原址收回泡泡后重试（2026-12-19）
+  const MARSHMERMS = {
+    'marshmerms-hint': {
+      bubbles: ['32A547B3', '9C4351ED'],
+      peeks: ['8825544C', '38E82EC2', '41B848CB'],
+      total: 9,
+      attempts: 6,
+      label: '沼泽泡泡鱼人',
+    },
+  };
+
+  // clearMarshmerms 每次只点一个泡泡；只保留窥视鱼人，未知触手原址点回后重试，有界止损且失败返回 false
+  async function clearMarshmerms(cfg) {
+    await closeScroll();
+    const countPeek = () => pool().filter(e => cfg.peeks.includes(hashOf(e))).length;
+    const countBubble = () => pool().filter(e => cfg.bubbles.includes(hashOf(e))).length;
+    if (!countBubble()) {
+      if (countPeek() >= cfg.total) { ok(cfg.label + '：' + countPeek() + ' 只已探头，谜题已解锁'); return true; }
+      warn(cfg.label + '：没有泡泡可点，但只数到 ' + countPeek() + ' 只窥视鱼人，停下');
+      return false;
+    }
+    log(cfg.label + '：待点破 ' + countBubble() + ' 个泡泡，已有 ' + countPeek() + ' 只探头');
+    for (let guard = 0; guard < cfg.total * (cfg.attempts + 1) + 5; guard++) {
+      checkStop();
+      const el = pool().find(e => cfg.bubbles.includes(hashOf(e)));
+      if (!el) break;
+      const id = el.id;
+      let peek = '';
+      for (let n = 1; n <= cfg.attempts; n++) {
+        checkStop();
+        const cur = document.getElementById(id);
+        if (!cur) { warn(cfg.label + ' ' + id + ' 不见了，停下'); return false; }
+        const before = hashOf(cur);
+        if (!cfg.bubbles.includes(before)) break;
+        await clickElement(cur);
+        await waitReady(300, 1800);
+        const moved = await waitFor(() => { const now = document.getElementById(id); return !now || hashOf(now) !== before; }, 1800);
+        await sleep(250);
+        const now = document.getElementById(id);
+        if (!moved || !now) { warn(cfg.label + ' ' + id + ' 点了没变化，停下'); return false; }
+        const after = hashOf(now);
+        if (cfg.peeks.includes(after)) { peek = after; break; }
+        warn(cfg.label + ' ' + id + ' 冒出触手 ' + after + '，再点一下收回泡泡');
+        await clickElement(now);
+        await waitReady(300, 1800);
+        const back = await waitFor(() => { const again = document.getElementById(id); return !again || cfg.bubbles.includes(hashOf(again)); }, 1800);
+        await sleep(250);
+        const again = document.getElementById(id);
+        if (!back || !again) { warn(cfg.label + ' ' + id + ' 的触手没退回泡泡，停下'); return false; }
+        log(cfg.label + ' 触手已收回（第 ' + n + ' 次尝试），重新点泡泡');
+      }
+      if (!peek) { warn(cfg.label + ' ' + id + ' 试 ' + cfg.attempts + ' 次仍未出鱼人，停下'); return false; }
+      log(cfg.label + ' ' + id + ' → ' + peek + '（剩 ' + countBubble() + ' 个泡泡）');
+      await sleep(160);
+    }
+    const left = countBubble(), got = countPeek();
+    if (!left && got >= cfg.total) { ok(cfg.label + '：' + got + ' 只全部探头，谜题已解锁'); return true; }
+    warn(cfg.label + '：仍剩 ' + left + ' 个泡泡，窥视鱼人 ' + got + '/' + cfg.total + '，未确认解锁');
+    return false;
+  }
+
   // solveToday 按服务器给的 HintKey 找对应目标
   async function solveToday() {
     let key = currentHintKey();
@@ -693,6 +759,7 @@
       key = hit.key;
       warn('没抓到 HintKey，按提示文认成 ' + key);
     }
+    if (MARSHMERMS[key]) { log('今天是沼泽泡泡任务：' + MARSHMERMS[key].label); return clearMarshmerms(MARSHMERMS[key]); }
     if (UPGRADE[key]) { log('今天是升级任务：' + UPGRADE[key].label); return standUp(UPGRADE[key]); }
     if (BEES[key]) { log('今天是配对任务：' + BEES[key].label); return pairBees(BEES[key]); }
     if (LIGHTUP[key]) { log('今天是点灯任务：' + LIGHTUP[key].label); return lightUp(LIGHTUP[key]); }
@@ -869,11 +936,12 @@
   window.crates = crates;
   window.berries = berries;
   window.treeguards = () => tapTreeguards(TREEGUARDS['treeguards-hint']);
+  window.marshmerms = () => clearMarshmerms(MARSHMERMS['marshmerms-hint']);
   window.ffhandlers = HANDLERS;
   window.ffcfg = CFG;
   window.fflastHint = () => lastHint;
 
   hookScroll();
-  log('v5 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / refreshHint() / solveToday() / claim()');
+  log('v6 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / refreshHint() / solveToday() / claim()');
   if (document.visibilityState !== 'visible') warn('当前标签页在后台，请切到前台再跑');
 })();
