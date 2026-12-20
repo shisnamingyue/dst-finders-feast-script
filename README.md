@@ -1,5 +1,7 @@
 # 饥荒《寻宝盛宴》活动一键解谜脚本
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 2026 冬季的网页活动 [寻宝盛宴](https://findersfeast.klei.com/)，12 月 1 日开始，每天一条提示，页面开到次年 2 月底，错过的天可以补。脚本把每天的操作自动点完。
 
 ## 怎么用
@@ -93,6 +95,14 @@
 ## 原理
 
 活动页是服务端状态机：点击发 `POST /Clickamajob`，带页面编号和面板百分比坐标，服务器做像素命中测试后回推新的 `DynamicElements`。页面里的物件都设了 `pointer-events: none`，所以直接 `.click()` 没用，脚本是把完整指针事件链派发到 `.panel-background` 上，让页面自己去发请求。
+
+## 许可
+
+本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/the-shop/mitnc)，版权署名为 `moon`，完整条款见本仓库 [LICENSE](LICENSE)。
+
+- Anthropic, PBC 及其关联方被排除在许可范围之外，相关文本与数据挖掘授权明确保留；其他个人和实体可按 MIT 风格条款使用、复制、修改、合并、发布、分发、再许可和销售。
+- 分发副本或实质性部分、再许可或衍生作品时，必须保留版权与许可声明，并继续受排除条款约束。
+- 该许可属于 source-available 自定义许可，SPDX 标识为 `LicenseRef-MITNC-1.0`，不在 OSI 开源定义范围内。
 
 ## 免责
 
