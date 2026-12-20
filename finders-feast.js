@@ -58,6 +58,7 @@
 
   // 站点有时不回 HintKey（第 14 天就是这样），只能靠提示文首句认目标
   const HINTTEXT = [
+    { match: '我们肚子有点饿', key: 'crows-hint' },
     { match: '那些泡泡', key: 'marshmerms-hint' },
     { match: '平原上面', key: 'beefalo-hint' },
     { match: '又大又吓人', key: 'treeguards-hint' },
@@ -116,6 +117,7 @@
   // ---------------------------------------------------------------- 提示
   // hookScroll 截获卷轴渲染请求，拿到服务器给的 HintKey / HintText（比读文字可靠）
   let lastHint = null;
+  const hookOwner = {};
   // 注意：引擎模块是 const 声明，挂在全局词法环境而不是 window 属性上，
   // 所以必须用裸标识符取，不能写 window.findersfeast2026Scroll
   function scrollModule() {
@@ -127,9 +129,11 @@
   function hookScroll() {
     const mod = scrollModule();
     if (!mod) return false;
-    if (mod.__ffHooked) return true;
-    const orig = mod.render;
-    mod.render = function (req) { lastHint = req; return orig.apply(this, arguments); };
+    if (mod.__ffHookOwner === hookOwner) return true;
+    // 重贴新版时在旧包装外再包一层，让两份脚本各自的闭包都能收到 HintKey
+    const prev = mod.render;
+    mod.render = function (req) { lastHint = req; return prev.apply(this, arguments); };
+    mod.__ffHookOwner = hookOwner;
     mod.__ffHooked = true;
     return true;
   }
@@ -749,6 +753,72 @@
     return false;
   }
 
+  // 绿虫与乌鸦（2026-12-20）：连点原地绿虫，完成时虫体不变、旁边飞来乌鸦；按中心距判断每只是否完成
+  const CROWBUGS = {
+    'crows-hint': {
+      bug: '78440BC0',
+      crows: ['A7CA0AB7', 'D7CEE284', 'D49076E1'],
+      total: 3,
+      attempts: 15,
+      near: 6,
+      label: '地上绿虫子',
+    },
+  };
+
+  const pctCenter = el => [
+    (parseFloat(el.style.left) || 0) + (parseFloat(el.style.width) || 0) / 2,
+    (parseFloat(el.style.top) || 0) + (parseFloat(el.style.height) || 0) / 2,
+  ];
+
+  function bugHasCrows(el, cfg) {
+    const [bx, by] = pctCenter(el);
+    return pool().some(crow => cfg.crows.includes(hashOf(crow)) && Math.hypot(pctCenter(crow)[0] - bx, pctCenter(crow)[1] - by) < cfg.near);
+  }
+
+  // clearCrowBugs 每只虫点到邻近出现乌鸦即换下一只；无响应或到上限返回 false 防误领礼盒
+  async function clearCrowBugs(cfg) {
+    await closeScroll();
+    const bugs = () => pool().filter(el => hashOf(el) === cfg.bug);
+    const pending = () => bugs().filter(el => !bugHasCrows(el, cfg));
+    const flock = () => pool().filter(el => cfg.crows.includes(hashOf(el))).length;
+    const all = bugs();
+    if (all.length < cfg.total) {
+      warn(cfg.label + '：只找到 ' + all.length + '/' + cfg.total + ' 只绿虫，未确认完成');
+      return false;
+    }
+    if (!pending().length) {
+      ok(cfg.label + '：' + all.length + ' 只旁边都已有乌鸦（' + flock() + ' 只），任务完成');
+      return true;
+    }
+    log(cfg.label + '：' + all.length + ' 只绿虫，已完成 ' + (all.length - pending().length) + ' 只，乌鸦 ' + flock() + ' 只');
+    for (let guard = 0; guard < all.length; guard++) {
+      checkStop();
+      const next = pending()[0];
+      if (!next) break;
+      const id = next.id;
+      let clicks = 0, arrived = false;
+      for (let n = 1; n <= cfg.attempts; n++) {
+        checkStop();
+        const cur = document.getElementById(id);
+        if (!cur || hashOf(cur) !== cfg.bug) { warn(cfg.label + ' ' + id + ' 不在或贴图已变，停下'); return false; }
+        if (bugHasCrows(cur, cfg)) { arrived = true; break; }
+        await clickElement(cur);
+        clicks++;
+        await waitReady(300, 1800);
+        const now = await waitFor(() => { const el = document.getElementById(id); return !!el && bugHasCrows(el, cfg); }, 900, 80);
+        if (now) { arrived = true; break; }
+        await sleep(120);
+      }
+      if (!arrived) { warn(cfg.label + ' ' + id + ' 连点 ' + clicks + ' 次仍无乌鸦，停下'); return false; }
+      log(cfg.label + ' ' + id + ' 点了 ' + clicks + ' 下，旁边出现乌鸦（当前 ' + flock() + ' 只）');
+      await sleep(160);
+    }
+    const left = pending().length;
+    if (!left) { ok(cfg.label + '：' + bugs().length + ' 只全部完成，乌鸦 ' + flock() + ' 只'); return true; }
+    warn(cfg.label + '：还有 ' + left + ' 只绿虫旁没有乌鸦，未确认解锁');
+    return false;
+  }
+
   // solveToday 按服务器给的 HintKey 找对应目标
   async function solveToday() {
     let key = currentHintKey();
@@ -759,6 +829,7 @@
       key = hit.key;
       warn('没抓到 HintKey，按提示文认成 ' + key);
     }
+    if (CROWBUGS[key]) { log('今天是绿虫与乌鸦任务：' + CROWBUGS[key].label); return clearCrowBugs(CROWBUGS[key]); }
     if (MARSHMERMS[key]) { log('今天是沼泽泡泡任务：' + MARSHMERMS[key].label); return clearMarshmerms(MARSHMERMS[key]); }
     if (UPGRADE[key]) { log('今天是升级任务：' + UPGRADE[key].label); return standUp(UPGRADE[key]); }
     if (BEES[key]) { log('今天是配对任务：' + BEES[key].label); return pairBees(BEES[key]); }
@@ -937,11 +1008,12 @@
   window.berries = berries;
   window.treeguards = () => tapTreeguards(TREEGUARDS['treeguards-hint']);
   window.marshmerms = () => clearMarshmerms(MARSHMERMS['marshmerms-hint']);
+  window.crowbugs = () => clearCrowBugs(CROWBUGS['crows-hint']);
   window.ffhandlers = HANDLERS;
   window.ffcfg = CFG;
   window.fflastHint = () => lastHint;
 
   hookScroll();
-  log('v6 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / refreshHint() / solveToday() / claim()');
+  log('v7 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / refreshHint() / solveToday() / claim()');
   if (document.visibilityState !== 'visible') warn('当前标签页在后台，请切到前台再跑');
 })();
