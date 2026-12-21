@@ -59,6 +59,7 @@
   // 站点有时不回 HintKey（第 14 天就是这样），只能靠提示文首句认目标
   const HINTTEXT = [
     { match: '我们肚子有点饿', key: 'crows-hint' },
+    { match: '工具快快收集齐', key: 'sandcastles-hint' },
     { match: '那些泡泡', key: 'marshmerms-hint' },
     { match: '平原上面', key: 'beefalo-hint' },
     { match: '又大又吓人', key: 'treeguards-hint' },
@@ -819,6 +820,70 @@
     return false;
   }
 
+  // 沙滩沙堡（2026-12-21）：上方沙滩五个沙堆 D4339709×2、91B211EF×3。命中要求点在贴图内部，贴图中心会落空
+  // 实测命中点相对元素左上：D4339709 (+61.5,+39.5)px，91B211EF (+72.4,+45.1)px（元素 134×72）；被点元素保留原 ID，贴图改成 F8E73FDF 或 5AF75677
+  const SANDCASTLES = {
+    'sandcastles-hint': {
+      holes: ['D4339709', '91B211EF'],
+      built: ['F8E73FDF', '5AF75677'],
+      spots: {
+        D4339709: { fx: 61.5 / 134, fy: 39.5 / 72 },
+        '91B211EF': { fx: 72.4 / 134, fy: 45.1 / 72 },
+      },
+      total: 5,
+      label: '上方沙滩的五个沙堆',
+    },
+  };
+
+  // buildSandcastles 每个沙堆只点一次已实测的局部命中点；五处原沙堆都换掉才返回 true，未完成不领奖
+  async function buildSandcastles(cfg) {
+    await closeScroll();
+    const isHole = el => cfg.holes.includes(hashOf(el));
+    const isBuilt = el => cfg.built.includes(hashOf(el));
+    const survey = () => {
+      const all = pool();
+      return { holes: all.filter(isHole), built: all.filter(isBuilt) };
+    };
+    const start = survey();
+    if (start.holes.length + start.built.length !== cfg.total) {
+      warn(cfg.label + '：找到 ' + (start.holes.length + start.built.length) + '/' + cfg.total + ' 个沙堆或已筑城堡，未确认完成');
+      return false;
+    }
+    if (!start.holes.length) {
+      if (start.built.length === cfg.total) { ok(cfg.label + '：' + start.built.length + ' 个城堡都已完成'); return true; }
+      warn(cfg.label + '：没有待处理沙堆，但只有 ' + start.built.length + '/' + cfg.total + ' 个城堡，未确认完成');
+      return false;
+    }
+    log(cfg.label + '：待处理 ' + start.holes.length + ' 个，已完成 ' + start.built.length + ' 个');
+    for (const item of start.holes) {
+      checkStop();
+      const id = item.id;
+      const holeHash = hashOf(item);
+      const spot = cfg.spots[holeHash];
+      if (!spot) { warn(cfg.label + '：' + holeHash + ' 没有实测落点，停下'); return false; }
+      const cur = document.getElementById(id);
+      if (!cur || !isHole(cur)) { warn(cfg.label + ' ' + id + ' 不在或贴图已变，停下'); return false; }
+      const sent = await clickElement(cur, spot.fx, spot.fy);
+      if (!sent) { warn(cfg.label + ' ' + id + ' 点击未派发，停下'); return false; }
+      await waitReady(300, 1800);
+      const changed = await waitFor(() => {
+        const now = document.getElementById(id);
+        return !now || !isHole(now);
+      }, 1800, 80);
+      if (!changed) { warn(cfg.label + ' ' + id + '（' + holeHash + '）点一次后仍是沙堆，停下'); return false; }
+      const now = document.getElementById(id);
+      log(cfg.label + ' ' + id + ' 已筑起城堡' + (now ? '（' + hashOf(now) + '）' : ''));
+      await sleep(160);
+    }
+    const end = survey();
+    if (!end.holes.length && end.built.length === cfg.total) {
+      ok(cfg.label + '：' + end.built.length + ' 个沙堆全部筑起城堡，任务完成');
+      return true;
+    }
+    warn(cfg.label + '：仍有 ' + end.holes.length + ' 个沙堆、' + end.built.length + '/' + cfg.total + ' 个城堡，未确认解锁');
+    return false;
+  }
+
   // solveToday 按服务器给的 HintKey 找对应目标
   async function solveToday() {
     let key = currentHintKey();
@@ -829,6 +894,7 @@
       key = hit.key;
       warn('没抓到 HintKey，按提示文认成 ' + key);
     }
+    if (SANDCASTLES[key]) { log('今天是沙滩沙坑任务：' + SANDCASTLES[key].label); return buildSandcastles(SANDCASTLES[key]); }
     if (CROWBUGS[key]) { log('今天是绿虫与乌鸦任务：' + CROWBUGS[key].label); return clearCrowBugs(CROWBUGS[key]); }
     if (MARSHMERMS[key]) { log('今天是沼泽泡泡任务：' + MARSHMERMS[key].label); return clearMarshmerms(MARSHMERMS[key]); }
     if (UPGRADE[key]) { log('今天是升级任务：' + UPGRADE[key].label); return standUp(UPGRADE[key]); }
@@ -1009,11 +1075,12 @@
   window.treeguards = () => tapTreeguards(TREEGUARDS['treeguards-hint']);
   window.marshmerms = () => clearMarshmerms(MARSHMERMS['marshmerms-hint']);
   window.crowbugs = () => clearCrowBugs(CROWBUGS['crows-hint']);
+  window.sandcastles = () => buildSandcastles(SANDCASTLES['sandcastles-hint']);
   window.ffhandlers = HANDLERS;
   window.ffcfg = CFG;
   window.fflastHint = () => lastHint;
 
   hookScroll();
-  log('v7 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / refreshHint() / solveToday() / claim()');
+  log('v9 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / refreshHint() / solveToday() / claim()');
   if (document.visibilityState !== 'visible') warn('当前标签页在后台，请切到前台再跑');
 })();
