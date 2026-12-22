@@ -1,4 +1,4 @@
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 # 饥荒《寻宝盛宴》一键解密脚本
 
@@ -63,8 +63,6 @@
 
 ## 许可
 
-本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/the-shop/mitnc)，版权署名 `moon`，完整条款见本仓库 [LICENSE](LICENSE)。
+本项目采用标准 [MIT License](LICENSE)，版权署名为 `moon`（© 2026）。
 
-Anthropic, PBC 及其关联方不在许可范围内；其他个人和实体可按 MIT 风格条款使用、分发、修改和销售，分发时须保留版权与许可声明，并继续受排除条款约束。该许可属 source-available 自定义许可，SPDX 标识为 `LicenseRef-MITNC-1.0`。
-
-仅供学习交流，使用风险自担。
+任何人可免费使用、复制、修改、合并、发布、分发、再许可及销售本软件，但须在副本或重要部分保留版权声明与许可声明。本软件按“原样”提供，不附带任何明示或默示担保；作者与版权持有人不对任何索赔、损害或其他责任负责。
