@@ -97,7 +97,7 @@
 | 12 月 19 日 | Pepperminted Shovel（解锁物品，Klei 交易页核对） |
 | 12 月 20 日 | Frosted Ice Box（解锁物品，Klei 交易页核对） |
 | 12 月 21 日 | 通过探索获取线轴 +675（Klei 交易页核对） |
-| 12 月 22 日 | Festive Mini Sign（解锁物品，Klei 交易页核对；同页另有 DST 每日免费礼物与 ONI 每周礼物） |
+| 12 月 22 日 | Festive Mini Sign（解锁物品，Klei 交易页核对） |
 
 ## 原理
 
