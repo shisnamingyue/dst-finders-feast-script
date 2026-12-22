@@ -884,6 +884,47 @@
     return false;
   }
 
+  // 独眼鹿只有右侧树林这一只；整张 498×474 贴图里眼珠中心约为 (225,269)，避开右侧树丛遮挡
+  const DEERCLOPS = {
+    'deerclops-hint': {
+      hashes: ['445EB89F'],
+      spots: {
+        '445EB89F': { fx: 225 / 498, fy: 269 / 474 },
+      },
+      total: 1,
+      label: '右侧树林里的独眼鹿',
+    },
+  };
+
+  // tapDeerclops 点一次可见眼珠；原贴图消失或换型才算完成，点空立即停下，未确认不领奖
+  async function tapDeerclops(cfg) {
+    await closeScroll();
+    const isTarget = el => cfg.hashes.includes(hashOf(el));
+    const found = pool().filter(isTarget);
+    if (found.length !== cfg.total) {
+      warn(cfg.label + '：找到 ' + found.length + '/' + cfg.total + ' 只目标，未确认状态');
+      return false;
+    }
+    const item = found[0];
+    const id = item.id;
+    const targetHash = hashOf(item);
+    const spot = cfg.spots[targetHash];
+    if (!spot) { warn(cfg.label + '：' + targetHash + ' 没有实测落点，停下'); return false; }
+    log(cfg.label + '：找到 ' + id + '（' + targetHash + '），点击可见眼珠一次');
+    const sent = await clickElement(item, spot.fx, spot.fy);
+    if (!sent) { warn(cfg.label + '：点击未派发，停下'); return false; }
+    await waitReady(300, 1800);
+    const changed = await waitFor(() => {
+      const now = document.getElementById(id);
+      return !now || !isTarget(now);
+    }, 2400, 80);
+    if (!changed) { warn(cfg.label + '：点一次后独眼鹿仍在原处，未确认完成，停止重试'); return false; }
+    const left = pool().filter(isTarget).length;
+    if (left === 0) { ok(cfg.label + '：独眼鹿已消失，任务完成'); return true; }
+    warn(cfg.label + '：目标已响应但场上还剩 ' + left + ' 只，未确认完成');
+    return false;
+  }
+
   // solveToday 按服务器给的 HintKey 找对应目标
   async function solveToday() {
     let key = currentHintKey();
@@ -895,6 +936,7 @@
       warn('没抓到 HintKey，按提示文认成 ' + key);
     }
     if (SANDCASTLES[key]) { log('今天是沙滩沙坑任务：' + SANDCASTLES[key].label); return buildSandcastles(SANDCASTLES[key]); }
+    if (DEERCLOPS[key]) { log('今天是独眼鹿任务：' + DEERCLOPS[key].label); return tapDeerclops(DEERCLOPS[key]); }
     if (CROWBUGS[key]) { log('今天是绿虫与乌鸦任务：' + CROWBUGS[key].label); return clearCrowBugs(CROWBUGS[key]); }
     if (MARSHMERMS[key]) { log('今天是沼泽泡泡任务：' + MARSHMERMS[key].label); return clearMarshmerms(MARSHMERMS[key]); }
     if (UPGRADE[key]) { log('今天是升级任务：' + UPGRADE[key].label); return standUp(UPGRADE[key]); }
@@ -1076,11 +1118,12 @@
   window.marshmerms = () => clearMarshmerms(MARSHMERMS['marshmerms-hint']);
   window.crowbugs = () => clearCrowBugs(CROWBUGS['crows-hint']);
   window.sandcastles = () => buildSandcastles(SANDCASTLES['sandcastles-hint']);
+  window.deerclops = () => tapDeerclops(DEERCLOPS['deerclops-hint']);
   window.ffhandlers = HANDLERS;
   window.ffcfg = CFG;
   window.fflastHint = () => lastHint;
 
   hookScroll();
-  log('v9 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / refreshHint() / solveToday() / claim()');
+  log('v10 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / refreshHint() / solveToday() / claim()');
   if (document.visibilityState !== 'visible') warn('当前标签页在后台，请切到前台再跑');
 })();
