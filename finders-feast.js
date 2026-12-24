@@ -68,6 +68,7 @@
     { match: '烤点零嘴', key: 'campfires-hint' },
     { match: '菇里菇怪', key: 'mushrooms-hint' },
     { match: '一身乱毛', key: 'bearger-hint' },
+    { match: '我的宝贝能让它们更亮', key: 'firesticks-hint' },   // 第 24 天
   ];
 
   // ---------------------------------------------------------------- 中断熔断
@@ -926,12 +927,130 @@
     return false;
   }
 
+  // 五根木棒（2026-12-24）：先取右下打火机，再逐根点木棒；每次点火消耗打火机，五根全亮才出礼盒
+  // 完成态哈希与坐标来自当天解谜后的真实 DOM；初始木棒/打火机贴图未单独抓到，按可交互 DOM 的百分比落点查找
+  const FIRESTICKS = {
+    'firesticks-hint': {
+      label: '打火机点五根木棒',
+      lighter: [0.9708, 0.6728],
+      lit: ['2F5CD30F', '37A9CCF3', '0A319AB4'],
+      targets: [
+        { hash: '2F5CD30F', x: 0.0804375, y: 0.31875, label: '左上' },
+        { hash: '0A319AB4', x: 0.1274375, y: 0.34575, label: '左上第二根' },
+        { hash: '37A9CCF3', x: 0.5974375, y: 0.24275, label: '上中' },
+        { hash: '37A9CCF3', x: 0.3474375, y: 0.68275, label: '下左' },
+        { hash: '2F5CD30F', x: 0.5974375, y: 0.72575, label: '下右' },
+      ],
+    },
+  };
+
+  // 从行内 style 读元素在面板里的百分比矩形，不依赖当前缩放或滚动位置
+  function pctBox(el) {
+    const s = (el && el.getAttribute && el.getAttribute('style')) || '';
+    const num = k => {
+      const m = s.match(new RegExp('(?:^|;)\\s*' + k + ':\\s*([\\d.]+)%'));
+      return m ? parseFloat(m[1]) / 100 : NaN;
+    };
+    const box = { left: num('left'), top: num('top'), width: num('width'), height: num('height') };
+    if (![box.left, box.top, box.width, box.height].every(Number.isFinite) || box.width <= 0 || box.height <= 0) return null;
+    box.right = box.left + box.width;
+    box.bottom = box.top + box.height;
+    return box;
+  }
+
+  function interactiveNow(el) {
+    if (!el) return false;
+    const s = (el.getAttribute && el.getAttribute('style')) || '';
+    if (/pointer-events:\s*all/.test(s)) return true;
+    if (/pointer-events:\s*none/.test(s)) return false;
+    try { return getComputedStyle(el).pointerEvents !== 'none'; } catch (e) { return false; }
+  }
+
+  // findInteractiveNear 在指定百分比落点附近选可交互元素，跳过已点亮贴图和指定元素
+  function findInteractiveNear(nx, ny, skipHashes) {
+    let best = null;
+    for (const el of pool()) {
+      if (!interactiveNow(el) || skipHashes.includes(hashOf(el))) continue;
+      const b = pctBox(el);
+      if (!b) continue;
+      const dx = Math.max(b.left - nx, 0, nx - b.right);
+      const dy = Math.max(b.top - ny, 0, ny - b.bottom);
+      if (dx > 0.018 || dy > 0.018) continue;
+      const d = Math.hypot(b.left + b.width / 2 - nx, b.top + b.height / 2 - ny);
+      if (!best || d < best.d) best = { el, box: b, d };
+    }
+    return best;
+  }
+
+  const litTorchAt = (cfg, t) => pool().find(el => {
+    if (hashOf(el) !== t.hash) return false;
+    const b = pctBox(el);
+    return !!b && Math.hypot(b.left + b.width / 2 - t.x, b.top + b.height / 2 - t.y) < 0.012;
+  });
+
+  async function igniteSticks(cfg) {
+    await closeScroll();
+    const leftTargets = () => cfg.targets.filter(t => !litTorchAt(cfg, t));
+    if (!leftTargets().length) {
+      ok(cfg.label + '：五根木棒已全部点燃，无需重复操作');
+      return true;
+    }
+    let held = false;
+    for (let guard = 0; guard < cfg.targets.length + 1; guard++) {
+      checkStop();
+      const left = leftTargets();
+      if (!left.length) {
+        ok(cfg.label + '：五根木棒全部点燃，桌上应已出现礼物盒');
+        return true;
+      }
+      if (!held) {
+        const pick = findInteractiveNear(cfg.lighter[0], cfg.lighter[1], cfg.lit);
+        if (!pick) { warn(cfg.label + '：右下没找到可交互的打火机，未点亮 ' + left.length + ' 根，停手'); return false; }
+        const id = pick.el.id, before = hashOf(pick.el);
+        const fx = Math.min(0.8, Math.max(0.2, (cfg.lighter[0] - pick.box.left) / pick.box.width));
+        const fy = Math.min(0.8, Math.max(0.2, (cfg.lighter[1] - pick.box.top) / pick.box.height));
+        log(cfg.label + '：点打火机 ' + id + '（' + before + '）');
+        const sent = await clickElement(pick.el, fx, fy);
+        if (!sent) { warn(cfg.label + '：打火机点击未派发，停手'); return false; }
+        await waitReady(300, 1800);
+        const picked = await waitFor(() => {
+          const now = document.getElementById(id);
+          return !now || hashOf(now) !== before || !interactiveNow(now);
+        }, 1800, 80);
+        if (!picked) { warn(cfg.label + '：点打火机后原物件未消失或变化，未确认拿到，停手'); return false; }
+        held = true;
+        log(cfg.label + '：已拿到打火机');
+      }
+      const t = left[0];
+      const stick = findInteractiveNear(t.x, t.y, cfg.lit);
+      if (!stick) { warn(cfg.label + '：' + t.label + '没找到可交互木棒，停手'); return false; }
+      const sid = stick.el.id, sb = pctBox(stick.el);
+      const fx = Math.min(0.8, Math.max(0.2, (t.x - sb.left) / sb.width));
+      const fy = Math.min(0.8, Math.max(0.2, (t.y - sb.top) / sb.height));
+      log(cfg.label + '：用打火机点' + t.label + '木棒 ' + sid + '（' + hashOf(stick.el) + '）');
+      const sent = await clickElement(stick.el, fx, fy);
+      if (!sent) { warn(cfg.label + '：' + t.label + '木棒点击未派发，停手'); return false; }
+      held = false;
+      await waitReady(300, 1800);
+      const lit = await waitFor(() => !!litTorchAt(cfg, t), 2400, 80);
+      if (!lit) { warn(cfg.label + '：' + t.label + '点后未出现已点燃贴图 ' + t.hash + '，未确认成功，停止重试'); return false; }
+      ok(cfg.label + '：' + t.label + '已点燃（' + leftTargets().length + ' 根未完成）');
+    }
+    warn(cfg.label + '：循环上限内仍未确认全部点燃');
+    return false;
+  }
+
   // solveToday 按服务器给的 HintKey 找对应目标
   async function solveToday() {
     let key = currentHintKey();
+    const hint = hintLines();
+    const fire = FIRESTICKS[key] ? key : (HINTTEXT.find(x => FIRESTICKS[x.key] && hint.includes(x.match)) || {}).key;
+    if (fire) {
+      log('今天是打火机点木棒任务：' + FIRESTICKS[fire].label);
+      return igniteSticks(FIRESTICKS[fire]);
+    }
     if (!key) {
-      const t = hintLines();
-      const hit = HINTTEXT.find(x => t.includes(x.match));
+      const hit = HINTTEXT.find(x => hint.includes(x.match));
       if (!hit) { warn('还没有提示标识，先 refreshHint()'); return; }
       key = hit.key;
       warn('没抓到 HintKey，按提示文认成 ' + key);
@@ -1120,11 +1239,12 @@
   window.crowbugs = () => clearCrowBugs(CROWBUGS['crows-hint']);
   window.sandcastles = () => buildSandcastles(SANDCASTLES['sandcastles-hint']);
   window.deerclops = () => tapDeerclops(DEERCLOPS['deerclops-hint']);
+  window.firesticks = () => igniteSticks(FIRESTICKS['firesticks-hint']);
   window.ffhandlers = HANDLERS;
   window.ffcfg = CFG;
   window.fflastHint = () => lastHint;
 
   hookScroll();
-  log('v10 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / refreshHint() / solveToday() / claim()');
+  log('v11 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / refreshHint() / solveToday() / claim() / firesticks()');
   if (document.visibilityState !== 'visible') warn('当前标签页在后台，请切到前台再跑');
 })();
