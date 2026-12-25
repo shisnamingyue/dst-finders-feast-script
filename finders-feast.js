@@ -1040,10 +1040,131 @@
     return false;
   }
 
+  // ---------------------------------------------------------------- 12-25 换位鹅人
+  // 状态来自实机 Console 前后对照：E65B8A7B 点后换为 0DFA9B9C，随后同一贴图依次换到六个位置；
+  // 第七次点击后鹅人消失，烛台点亮、伍迪和新礼盒出现。位置与贴图均按观察值匹配，不猜图。
+  const GOOSE_SWAP = {
+    label: '松树旁的鹅人',
+    hintKey: 'woodie-hint',
+    settle: 7000,
+    stable: 300,
+    states: [
+      { hash: 'E65B8A7B', left: 61.1, top: 18.2 },
+      { hash: '0DFA9B9C', left: 55.4, top: 24.4 },
+      { hash: '0DFA9B9C', left: 58.1, top: 33.4 },
+      { hash: '0DFA9B9C', left: 71.7, top: 36.5 },
+      { hash: '0DFA9B9C', left: 51.3, top: 45.3 },
+      { hash: '0DFA9B9C', left: 39.7, top: 57.4 },
+      { hash: '0DFA9B9C', left: 47.4, top: 69.4 },
+    ],
+    ready: {
+      candle: { hash: 'B0C07555', left: 50.6, top: 47.45 },
+      gift: { hash: '96E74EF1', left: 47.6, top: 47.3 },
+      woody: { hash: '7D2A2130', left: 52, top: 59.5 },
+    },
+  };
+  // 领奖后重新加载仍看到同一份完成态和礼盒；只能在本次页面生命周期亲自确认最后一步后才领。
+  const gooseRuntime = { busy: false, observedCompletion: false, claimAttempted: false, claimState: 'idle' };
+
+  // gooseAt 判断贴图哈希和面板百分比位置是否与实机记录一致
+  function gooseAt(el, spec) {
+    if (!el || hashOf(el) !== spec.hash) return false;
+    const b = pctBox(el);
+    return !!b && Math.abs(b.left * 100 - spec.left) <= 0.06 && Math.abs(b.top * 100 - spec.top) <= 0.06;
+  }
+
+  // gooseSurvey 只读少量已知贴图，返回当前可恢复的换位阶段或完成形态
+  function gooseSurvey() {
+    const known = new Set(GOOSE_SWAP.states.map(s => s.hash));
+    const birds = pool().filter(e => known.has(hashOf(e))).map(e => ({ id: e.id, el: e, hash: hashOf(e), box: pctBox(e) }));
+    let stage = -1;
+    if (birds.length === 1) stage = GOOSE_SWAP.states.findIndex(s => gooseAt(birds[0].el, s));
+    const parts = {};
+    for (const [name, spec] of Object.entries(GOOSE_SWAP.ready)) {
+      const hits = pool().filter(e => gooseAt(e, spec));
+      parts[name] = hits.length === 1 ? hits[0] : null;
+      parts[name + 'Count'] = hits.length;
+    }
+    const gift = parts.gift, woody = parts.woody, candle = parts.candle;
+    if (birds.length === 1 && stage >= 0) return { kind: 'stage', stage, bird: birds[0], gift, woody, candle };
+    if (birds.length === 0 && gift && woody && candle) return { kind: 'ready', stage: GOOSE_SWAP.states.length, gift, woody, candle };
+    if (birds.length === 0 && !gift && woody && candle) return { kind: 'done-no-gift', stage: GOOSE_SWAP.states.length, gift: null, woody, candle };
+    if (birds.length === 0 && (woody || candle || parts.giftCount || parts.woodyCount || parts.candleCount)) return { kind: 'incomplete', stage: -1, gift, woody, candle };
+    return { kind: birds.length > 1 ? 'ambiguous' : 'unknown', stage: -1, birds, gift, woody, candle };
+  }
+
+  // gooseArtifactsPresent 用今日独有的贴图识别页面，避免未取到 HintKey 时误走旧领奖
+  function gooseArtifactsPresent() {
+    const marks = new Set(['E65B8A7B', '0DFA9B9C', GOOSE_SWAP.ready.candle.hash, GOOSE_SWAP.ready.gift.hash, GOOSE_SWAP.ready.woody.hash]);
+    return pool().some(e => marks.has(hashOf(e)));
+  }
+
+  // gooseExpected 检查状态是否正好是点击后的下一形态
+  function gooseExpected(s, next) {
+    return next < GOOSE_SWAP.states.length ? s.kind === 'stage' && s.stage === next : s.kind === 'ready';
+  }
+
+  // gooseSwap 从当前可辨识阶段继续，每次点击后必须确认下一位置；无变化或未知排列立刻停手
+  async function gooseSwap() {
+    const cfg = GOOSE_SWAP;
+    if (gooseRuntime.busy) { warn('鹅人流程正在运行，先等本次确认结束'); return { ok: false, status: 'busy', clicks: 0 }; }
+    gooseRuntime.busy = true;
+    let clicks = 0;
+    try {
+      await closeScroll();
+      await waitReady(300, cfg.settle);
+      let state = gooseSurvey();
+      if (state.kind === 'ready') {
+        log('页面已是完成形态；本次页面未观察到换位完成，不自动领奖');
+        return { ok: true, status: 'ready-unverified', clicks: 0, accepted: state.stage };
+      }
+      if (state.kind === 'done-no-gift') {
+        log('页面已完成且桌面没有新礼盒，按已领处理，不再点击或领奖');
+        return { ok: true, status: 'already-done', clicks: 0, accepted: state.stage };
+      }
+      if (state.kind !== 'stage') { warn('鹅人排列无法唯一识别（' + state.kind + '），未点击'); return { ok: false, status: state.kind, clicks }; }
+      if (state.stage > 0) log('识别到部分进度：已换位 ' + state.stage + '/7 次，从当前位置继续');
+      while (state.kind === 'stage') {
+        checkStop();
+        const before = state, next = before.stage + 1;
+        const el = document.getElementById(before.bird.id);
+        if (!el || !gooseAt(el, cfg.states[before.stage])) { warn('鹅人节点或位置在点击前已变化，停手'); return { ok: false, status: 'unexpected', clicks, accepted: before.stage }; }
+        const sent = await clickElement(el);
+        clicks++;
+        log('点击' + (before.stage === 0 ? '松树旁的初始鹅人' : '已刷新鹅人') + '（已完成 ' + before.stage + '/7）');
+        if (!sent) { warn('鹅人点击未派发，停手且不重试'); return { ok: false, status: 'dispatch-failed', clicks, accepted: before.stage }; }
+        await waitFor(() => {
+          if (document.body.classList.contains('loading')) return false;
+          return gooseExpected(gooseSurvey(), next);
+        }, cfg.settle, 80);
+        await sleep(cfg.stable);
+        const after = gooseSurvey();
+        if (!gooseExpected(after, next)) {
+          const same = after.kind === 'stage' && after.stage === before.stage;
+          warn('第 ' + (before.stage + 1) + ' 次点击后' + (same ? '无变化' : '未到预期换位（' + after.kind + '）') + '，已停手，不补点');
+          return { ok: false, status: same ? 'no-change' : 'unexpected', clicks, accepted: before.stage };
+        }
+        if (next < cfg.states.length) {
+          const pos = cfg.states[next];
+          ok('第 ' + next + '/7 次确认：' + pos.hash + ' 换到 ' + pos.left + '%,' + pos.top + '%');
+        }
+        state = after;
+      }
+      gooseRuntime.observedCompletion = true;
+      ok('7 次全部确认：伍迪在火堆旁，新礼盒在桌上；领奖门已打开');
+      return { ok: true, status: 'ready', clicks, accepted: 7 };
+    } finally { gooseRuntime.busy = false; }
+  }
+
   // solveToday 按服务器给的 HintKey 找对应目标
   async function solveToday() {
     let key = currentHintKey();
     const hint = hintLines();
+    if (key === GOOSE_SWAP.hintKey || gooseArtifactsPresent()) {
+      log('今天是抓鹅人换位任务：' + GOOSE_SWAP.label);
+      const result = await gooseSwap();
+      return result.ok ? true : false;
+    }
     const fire = FIRESTICKS[key] ? key : (HINTTEXT.find(x => FIRESTICKS[x.key] && hint.includes(x.match)) || {}).key;
     if (fire) {
       log('今天是打火机点木棒任务：' + FIRESTICKS[fire].label);
@@ -1096,7 +1217,7 @@
     return null;
   }
 
-  async function claim() {
+  async function claimLegacy() {
     const panel = document.getElementById('opengift');
     if (panel && getComputedStyle(panel).display !== 'none') {
       const tab = document.getElementById('gift-tab');
@@ -1110,6 +1231,32 @@
     await waitReady();
     await sleep(500);
     return true;
+  }
+
+  // claimGoose 只在本次页面已确认完成、礼盒唯一且未派发过时点击一次；重新加载的完成态不领
+  async function claimGoose() {
+    if (gooseRuntime.claimAttempted) { warn('今日礼盒已派发过或正在派发，不再点击；到账以交易页为准'); return false; }
+    if (!gooseRuntime.observedCompletion) { warn('本页未亲自确认从换位到完成，无法区分已领与未领，不自动领奖'); return false; }
+    const state = gooseSurvey();
+    if (state.kind !== 'ready' || !state.gift) { warn('未同时确认伍迪、烛台和唯一新礼盒，不领奖'); return false; }
+    gooseRuntime.claimAttempted = true;
+    gooseRuntime.claimState = 'dispatching';
+    const sent = await clickElement(state.gift);
+    if (!sent) { gooseRuntime.claimState = 'dispatch-failed'; warn('今日礼盒点击未派发；已锁定，不重试'); return false; }
+    gooseRuntime.claimState = 'dispatched';
+    log('已派发唯一一次今日礼盒点击；到账去 Klei 交易页核对');
+    await waitFor(() => gooseSurvey().kind !== 'ready', 2500, 80);
+    const after = gooseSurvey();
+    if (after.kind === 'done-no-gift') { gooseRuntime.claimState = 'claimed'; ok('页面礼盒已消失；请到交易页核实奖励'); return true; }
+    gooseRuntime.claimState = 'unconfirmed';
+    warn('礼盒已点击一次，未从本页确认到账；不重试，请到交易页核对');
+    return false;
+  }
+
+  // claim 对今日走受限单次门，旧日期保持原有行为
+  async function claim() {
+    if (currentHintKey() === GOOSE_SWAP.hintKey || gooseArtifactsPresent()) return claimGoose();
+    return claimLegacy();
   }
 
   // ---------------------------------------------------------------- 自检 / 扫描
@@ -1240,11 +1387,13 @@
   window.sandcastles = () => buildSandcastles(SANDCASTLES['sandcastles-hint']);
   window.deerclops = () => tapDeerclops(DEERCLOPS['deerclops-hint']);
   window.firesticks = () => igniteSticks(FIRESTICKS['firesticks-hint']);
+  window.gooseSwap = gooseSwap;
+  window.gooseState = gooseSurvey;
   window.ffhandlers = HANDLERS;
   window.ffcfg = CFG;
   window.fflastHint = () => lastHint;
 
   hookScroll();
-  log('v11 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / refreshHint() / solveToday() / claim() / firesticks()');
+  log('v12 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / refreshHint() / solveToday() / claim() / firesticks() / gooseSwap()');
   if (document.visibilityState !== 'visible') warn('当前标签页在后台，请切到前台再跑');
 })();
