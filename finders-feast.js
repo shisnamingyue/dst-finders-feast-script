@@ -31,7 +31,7 @@
 //   · 全扫模式耗时较长，日志会滚动打印进度
 //   · 活动页改版后脚本可能失效
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 // Copyright (c) 2026 moon
 // ============================================================
 
