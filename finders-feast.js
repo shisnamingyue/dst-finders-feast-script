@@ -1182,11 +1182,17 @@
   // hatchetSurvey 只读页面现有节点，按实机贴图和计数分类；新页面不通过坐标或 id 猜目标。
   function hatchetSurvey() {
     const all = pool(), cfg = HATCHET_COPSE;
-    const axe = all.filter(e => hashOf(e) === cfg.axe);
-    const trees = all.filter(e => hashOf(e) === cfg.tree);
-    const stumps = all.filter(e => hashOf(e) === cfg.stump);
-    const gifts = all.filter(e => hashOf(e) === cfg.gift);
-    const lit = all.some(e => hashOf(e) === cfg.litCandle);
+    const axe = [], trees = [], stumps = [], gifts = [];
+    let lit = false;
+    for (const e of all) {
+      switch (hashOf(e)) {
+        case cfg.axe: axe.push(e); break;
+        case cfg.tree: trees.push(e); break;
+        case cfg.stump: stumps.push(e); break;
+        case cfg.gift: gifts.push(e); break;
+        case cfg.litCandle: lit = true; break;
+      }
+    }
     const gift = gifts.length === 1 ? gifts[0] : null;
     let kind = 'unknown';
     if (trees.length === 0 && stumps.length === cfg.trees && axe.length === 0 && gifts.length === 1 && lit) kind = 'ready';
@@ -1406,9 +1412,42 @@
     return env;
   }
 
+  // mapDiff 只读比较相邻两次地图快照，保留同图同位置的物件数量。
+  let lastMap;
+  function mapDiff(reset = false) {
+    const key = currentHintKey();
+    const counts = new Map();
+    for (const el of pool()) {
+      const style = el.getAttribute('style') || '';
+      const hash = style.match(/static\/([A-Z0-9]{8})/)?.[1];
+      if (!hash) continue;
+      const left = style.match(/(?:^|;)\s*left:\s*([^;]+)/i)?.[1].trim() || '?';
+      const top = style.match(/(?:^|;)\s*top:\s*([^;]+)/i)?.[1].trim() || '?';
+      const item = JSON.stringify([hash, left, top]);
+      counts.set(item, (counts.get(item) || 0) + 1);
+    }
+    if (!counts.size) return { key, status: 'empty', changes: [] };
+    const changes = [];
+    const baseline = reset || !lastMap || lastMap.key !== key;
+    if (!baseline) {
+      for (const item of new Set([...lastMap.counts.keys(), ...counts.keys()])) {
+        const delta = (counts.get(item) || 0) - (lastMap.counts.get(item) || 0);
+        const [hash, left, top] = JSON.parse(item);
+        if (delta) changes.push({ hash, left, top, delta });
+      }
+    }
+    lastMap = { key, counts };
+    if (baseline) log('已记录地图，操作一次后再运行 mapDiff() 查看变化');
+    else console.table(changes);
+    return { key, status: baseline ? 'baseline' : 'compared', changes };
+  }
+
   function scan() {
     const m = {};
-    for (const e of pool()) m[hashOf(e)] = (m[hashOf(e)] || 0) + 1;
+    for (const e of pool()) {
+      const hash = hashOf(e);
+      m[hash] = (m[hash] || 0) + 1;
+    }
     const rows = Object.entries(m).sort((a, b) => b[1] - a[1]).map(([hash, count]) => ({ hash, count }));
     console.table(rows);
     return rows;
@@ -1499,6 +1538,7 @@
   window.stop = () => Controller.stop();
   window.check = check;
   window.scan = scan;
+  window.mapDiff = mapDiff;
   window.probe = probe;
   window.refreshHint = refreshHint;
   window.closeScroll = closeScroll;
@@ -1521,6 +1561,6 @@
   window.fflastHint = () => lastHint;
 
   hookScroll();
-  log('v13 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / refreshHint() / solveToday() / claim()；今日新增 hatchetCopse() / hatchetState() / hatchetClaim()');
+  log('2026.12.16 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / mapDiff() / refreshHint() / solveToday() / claim()；今日新增 hatchetCopse() / hatchetState() / hatchetClaim()');
   if (document.visibilityState !== 'visible') warn('当前标签页在后台，请切到前台再跑');
 })();
