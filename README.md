@@ -9,7 +9,7 @@
 ## 运行
 
 1. 用桌面浏览器登录 Klei，打开活动页。
-2. 按 `F12` 切到 **Console（控制台）**；复制脚本全文粘贴回车，看到 `v12 已加载`。
+2. 按 `F12` 切到 **Console（控制台）**；复制脚本全文粘贴回车，看到 `v13 已加载`。
 3. 输入 `auto()` 回车。日志出现 `全流程结束` 后，到 Klei 交易记录确认到账。
 
 ## 2026 年谜题与奖励
@@ -40,7 +40,7 @@
 | 12-23 | 训练器械 | 点击右上草地的壶铃、沼泽大池右下岸的实心球和红桌下的哑铃（脚本仍走全扫）。 | 巨型姜饼猪屋 |
 | 12-24 | 五根木棒 | 先点右下打火机，再逐根点5根木棒；每点燃一根消耗打火机，下一根前重取；五根全亮后点桌上红礼盒。 | 迷你树盆栽（Potted Mini Tree） |
 | 12-25 | 抓鹅人换位 | 先点最上方松树旁鹅人，再跟随换位逐次点刷新鹅人6次，至伍迪出现在火堆旁，最后点桌上新礼盒一次。 | 猛冲者鞍具（Dasher Saddle） |
-| 12-26 | 斧头砍树（[社区攻略](https://www.bilibili.com/video/BV1PHSGznEzN/)，v12 未适配） | 手动点斧头，再点右上角褐色树林。[每把斧头只能砍一棵树](https://www.bilibili.com/video/BV1uoS5zNEit/)，每砍一棵就重新找斧头。砍倒 6 棵后，点桌上的礼包。 | [1200 科雷点数](https://www.bilibili.com/video/BV1AxSGzmEB5/)（未实机核验） |
+| 12-26 | 斧头砍树（v13） | 先捡斧头，再点地图上方偏左的褐色树丛。每砍一棵都要重新捡斧头。砍倒 6 棵、烛台点亮后，点桌上的礼盒。 | [1200 科雷点数](https://www.bilibili.com/video/BV1AxSGzmEB5/) |
 
 <details>
 <summary>常见问题</summary>
@@ -59,7 +59,8 @@
 
 - **流程：** `auto()` 全自动；`next()` 走下一步；`list()` 看有哪几步；`jumpTo(n)` 跳到第 n 步（1～3），再用 `next()`；`stop()` 紧急停止。
 - **辅助：** `check()` 自检；`scan()` 查看场景物件；`sweep()` 全扫未知题，`sweep(n)` 只试前 n 个候选；`nextHint()` 翻提示；`closeScroll()` 关卷轴。
-- **直调玩法：** `crates()` 木箱、`berries()` 浆果丛、`treeguards()` 树人、`marshmerms()` 泡泡鱼人、`crowbugs()` 绿虫乌鸦、`sandcastles()` 沙堆、`deerclops()` 独眼鹿、`firesticks()` 五根木棒。不判断当天题目，已领奖勿重复。
+- **直调玩法：** `crates()` 木箱、`berries()` 浆果丛、`treeguards()` 树人、`marshmerms()` 泡泡鱼人、`crowbugs()` 绿虫乌鸦、`sandcastles()` 沙堆、`deerclops()` 独眼鹿、`firesticks()` 五根木棒、`hatchetCopse()` 斧头砍树（12-26）。不判断当天题目，已领奖勿重复。
+- **12-26 斧头专项：** `hatchetState()` 只读查看斧头/褐树/树桩/礼盒计数；`hatchetCopse()` 逐轮取斧、挥砍并验收；`hatchetClaim()` 仅在本次页面确认六棵倒完、礼盒唯一时派发一次点击，之后锁定，不重试。
 
 </details>
 
