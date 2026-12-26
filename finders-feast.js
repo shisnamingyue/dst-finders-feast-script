@@ -1156,10 +1156,135 @@
     } finally { gooseRuntime.busy = false; }
   }
 
+  // ---------------------------------------------------------------- 12-26 斧头砍褐色树丛
+  // 实机 12 次正常点击的响应：先取 3F54EECD 斧头（点后消失即手持），再点褐色树丛。
+  // 每次挥中，服务端将一棵 7556D61F 换为 F6127831 树桩、同 id 斧头刷新到新位置；六棵后斧头不再刷新，
+  // 烛台点亮、桌上出现唯一礼盒 410000200（6A4DC8C8），页面脚本调用 Gift.play 播放动画。
+  // 树冠与已有树桩/其他目标重叠时，点击中心可能砍到同片另一棵；以树数减一、树桩数加一验收，不绑定被点 id。
+  const HATCHET_COPSE = {
+    label: '斧头砍褐色树丛',
+    hintKey: 'wendy-hint',
+    settle: 5000,
+    poll: 80,
+    axe: '3F54EECD',
+    tree: '7556D61F',
+    stump: 'F6127831',
+    trees: 6,
+    litCandle: 'B0C07555',
+    gift: '6A4DC8C8',
+    giftId: '410000200',
+    // 五次砍倒后斧头刷新位置（百分比左上角）；仅作日志/离线回放依据，运行时不靠坐标猜。
+    axeSpawns: [[9, 42.2], [81.3, 29], [30, 76], [61.4, 72.4], [81.3, 29], [9, 42.2]],
+  };
+  // 关闭门只在本次页面生命周期亲自确认完成或实际派发过领奖点击后打开；重载后的完成态不自动领奖。
+  const hatchetRuntime = { busy: false, observedCompletion: false, claimAttempted: false, claimState: 'idle', axePicks: 0, chops: 0, clicks: 0 };
+
+  // hatchetSurvey 只读页面现有节点，按实机贴图和计数分类；新页面不通过坐标或 id 猜目标。
+  function hatchetSurvey() {
+    const all = pool(), cfg = HATCHET_COPSE;
+    const axe = all.filter(e => hashOf(e) === cfg.axe);
+    const trees = all.filter(e => hashOf(e) === cfg.tree);
+    const stumps = all.filter(e => hashOf(e) === cfg.stump);
+    const gifts = all.filter(e => hashOf(e) === cfg.gift);
+    const lit = all.some(e => hashOf(e) === cfg.litCandle);
+    const gift = gifts.length === 1 ? gifts[0] : null;
+    let kind = 'unknown';
+    if (trees.length === 0 && stumps.length === cfg.trees && axe.length === 0 && gifts.length === 1 && lit) kind = 'ready';
+    else if (trees.length === 0 && stumps.length === cfg.trees && axe.length === 0 && gifts.length === 0 && lit) kind = 'done-no-gift';
+    else if (trees.length >= 1 && trees.length <= cfg.trees && trees.length + stumps.length === cfg.trees && axe.length <= 1) kind = 'active';
+    else if (axe.length > 1 || trees.length + stumps.length > cfg.trees || trees.length > cfg.trees || stumps.length > cfg.trees || gifts.length > 1) kind = 'ambiguous';
+    return { kind, axe, trees, stumps, gifts, gift, lit };
+  }
+
+  // hatchetArtifactsPresent 认出今日页面独有贴图，避免没抓到 HintKey 时错误走旧领奖。
+  function hatchetArtifactsPresent() {
+    const marks = new Set([HATCHET_COPSE.axe, HATCHET_COPSE.tree, HATCHET_COPSE.stump, HATCHET_COPSE.gift]);
+    return pool().some(e => marks.has(hashOf(e)));
+  }
+
+  function hatchetSummary(s) { return { kind: s.kind, axe: s.axe.length, trees: s.trees.length, stumps: s.stumps.length, gifts: s.gifts.length, lit: s.lit }; }
+
+  // hatchetCopse 逐轮取斧、挥砍并等服务器形态验收；任一轮未确认就停手，绝不盲目补点或领奖。
+  async function hatchetCopse() {
+    const cfg = HATCHET_COPSE, rt = hatchetRuntime;
+    if (rt.busy) { warn('斧头流程正在运行，先等本次确认结束'); return { ok: false, status: 'busy', chops: rt.chops }; }
+    if (rt.observedCompletion) { log('本页已确认砍完六棵；不重复操作，领奖由单次门控制'); return { ok: true, status: 'already-solved', chops: rt.chops }; }
+    rt.busy = true;
+    try {
+      await closeScroll();
+      await waitReady(300, cfg.settle);
+      let s = hatchetSurvey();
+      if (s.kind === 'ready') { log('页面已是完成形态；本次页面未观察到六次挥砍，不自动领奖'); return { ok: true, status: 'ready-unverified', chops: 0 }; }
+      if (s.kind === 'done-no-gift') { log('页面六棵已倒且没有新礼盒，按已领处理，不再点击或领奖'); return { ok: true, status: 'already-done', chops: 0 }; }
+      if (s.kind !== 'active') { warn('斧头任务形态无法识别（' + s.kind + '），未点击：' + JSON.stringify(hatchetSummary(s))); return { ok: false, status: s.kind, chops: 0 }; }
+      if (s.stumps.length > 0) log('识别到部分进度：已倒 ' + s.stumps.length + '/6 棵，从当前页面继续');
+      while (s.kind === 'active' && s.trees.length > 0) {
+        checkStop();
+        if (s.axe.length === 1) {
+          const axeEl = s.axe[0], axeId = axeEl.id;
+          const sentAxe = await clickElement(axeEl); rt.clicks++;
+          if (!sentAxe) { warn('斧头点击未派发，停手且不重试'); return { ok: false, status: 'axe-dispatch-failed', chops: rt.chops }; }
+          const took = await waitFor(() => { const q = hatchetSurvey(); return q.kind !== 'ambiguous' && q.axe.length === 0; }, cfg.settle, cfg.poll);
+          s = hatchetSurvey();
+          if (!took || s.axe.length !== 0 || s.kind === 'ambiguous') { warn('点斧头后未确认拿起（可能服务器未回包或页面改版），停手且不补点'); return { ok: false, status: 'axe-not-taken', chops: rt.chops }; }
+          rt.axePicks++;
+          log('拿起第 ' + rt.axePicks + ' 把斧头（' + axeId + '，斧头已从地图消失）');
+        } else if (s.axe.length !== 0) { warn('斧头数量异常，停手'); return { ok: false, status: 'ambiguous-axe', chops: rt.chops }; }
+        if (s.kind !== 'active' || s.trees.length === 0) break;
+        const beforeTrees = s.trees.length, beforeStumps = s.stumps.length;
+        const target = s.trees[0];
+        const sentTree = await clickElement(target); rt.clicks++;
+        if (!sentTree) { warn('褐色树点击未派发，停手且不重试'); return { ok: false, status: 'tree-dispatch-failed', chops: rt.chops }; }
+        await waitFor(() => { const q = hatchetSurvey(); return q.kind === 'ready' || q.kind === 'done-no-gift' || q.kind === 'ambiguous' || (q.kind === 'active' && q.trees.length === beforeTrees - 1 && q.stumps.length === beforeStumps + 1); }, cfg.settle, cfg.poll);
+        s = hatchetSurvey();
+        const fell = s.trees.length === beforeTrees - 1 && s.stumps.length === beforeStumps + 1;
+        if (s.kind === 'ambiguous' || !fell) { warn('点击褐色树后未确认倒下一棵（树 ' + beforeTrees + '→' + s.trees.length + '，桩 ' + beforeStumps + '→' + s.stumps.length + '），停手且不补点'); return { ok: false, status: 'chop-unconfirmed', chops: rt.chops }; }
+        rt.chops++;
+        ok('第 ' + rt.chops + '/6 棵倒下：树 ' + s.trees.length + ' / 桩 ' + s.stumps.length + ' / 斧头 ' + s.axe.length);
+        if (s.kind === 'ready' || s.kind === 'done-no-gift') break;
+      }
+      s = hatchetSurvey();
+      if (s.kind !== 'ready' || !s.gift) { warn('六轮结束但未达到实机完成形态：' + JSON.stringify(hatchetSummary(s))); return { ok: false, status: 'incomplete', chops: rt.chops }; }
+      rt.observedCompletion = true;
+      ok('完成形态已确认：六棵树桩、无斧头、烛台点亮、桌上唯一礼盒；领奖门已打开');
+      return { ok: true, status: 'ready', chops: rt.chops, axePicks: rt.axePicks };
+    } finally { rt.busy = false; }
+  }
+
+  // hatchetClaim 只在本次页面已确认六棵倒完、礼盒唯一且从未派发过时点一次；派发后无论响应如何永久锁住。
+  async function claimHatchet() {
+    const rt = hatchetRuntime;
+    if (rt.claimAttempted) { warn('今日礼盒已派发过或正在派发，不再点击；到账以 Klei 交易页为准'); return false; }
+    if (!rt.observedCompletion) { warn('本页未亲自确认从斧头任务到完成，不能区分已领与未领，不自动领奖'); return false; }
+    const state = hatchetSurvey();
+    if (state.kind !== 'ready' || !state.gift || state.gift.id !== HATCHET_COPSE.giftId) { warn('未同时确认六树桩、点亮烛台和唯一今日礼盒，不领奖'); return false; }
+    rt.claimAttempted = true;
+    rt.claimState = 'dispatching';
+    const sent = await clickElement(state.gift);
+    if (!sent) { rt.claimState = 'dispatch-failed'; warn('今日礼盒点击未派发；已锁定，不重试'); return false; }
+    rt.claimState = 'dispatched';
+    log('已派发唯一一次今日礼盒点击；到账去 Klei 交易页核对');
+    await waitFor(() => hatchetSurvey().kind !== 'ready', 2500, 80);
+    const after = hatchetSurvey();
+    if (after.kind === 'done-no-gift') { rt.claimState = 'claimed'; ok('页面礼盒已消失；请到 Klei 交易页核实奖励'); return true; }
+    rt.claimState = 'unconfirmed';
+    warn('礼盒已点击一次，未从本页确认结果；不重试，请到 Klei 交易页核对');
+    return false;
+  }
+
+  window.hatchetCopse = hatchetCopse;
+  window.hatchetState = hatchetSurvey;
+  window.hatchetClaim = claimHatchet;
+
   // solveToday 按服务器给的 HintKey 找对应目标
   async function solveToday() {
     let key = currentHintKey();
     const hint = hintLines();
+    if (key === HATCHET_COPSE.hintKey || hatchetArtifactsPresent()) {
+      log('今天是斧头砍褐色树丛任务：' + HATCHET_COPSE.label);
+      const result = await hatchetCopse();
+      return !!result.ok;
+    }
     if (key === GOOSE_SWAP.hintKey || gooseArtifactsPresent()) {
       log('今天是抓鹅人换位任务：' + GOOSE_SWAP.label);
       const result = await gooseSwap();
@@ -1255,6 +1380,7 @@
 
   // claim 对今日走受限单次门，旧日期保持原有行为
   async function claim() {
+    if (currentHintKey() === HATCHET_COPSE.hintKey || hatchetArtifactsPresent()) return claimHatchet();
     if (currentHintKey() === GOOSE_SWAP.hintKey || gooseArtifactsPresent()) return claimGoose();
     return claimLegacy();
   }
@@ -1272,6 +1398,7 @@
       hintKey: currentHintKey() || '(未抓到)',
       crates: byHash(HANDLERS['beachcrates-hint'].hash).length,
       berries: byHash(HANDLERS['pickableberries-hint'].hash).length,
+      hatchet: hatchetSurvey().kind,
     };
     console.table(env);
     if (env.visibility !== 'visible') warn('标签页在后台，计时会被限流，请切到前台');
@@ -1394,6 +1521,6 @@
   window.fflastHint = () => lastHint;
 
   hookScroll();
-  log('v12 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / refreshHint() / solveToday() / claim() / firesticks() / gooseSwap()');
+  log('v13 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / refreshHint() / solveToday() / claim()；今日新增 hatchetCopse() / hatchetState() / hatchetClaim()');
   if (document.visibilityState !== 'visible') warn('当前标签页在后台，请切到前台再跑');
 })();
