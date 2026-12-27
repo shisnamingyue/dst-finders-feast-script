@@ -1282,8 +1282,97 @@
   window.hatchetState = hatchetSurvey;
   window.hatchetClaim = claimHatchet;
 
+  // 12-27 WX-78。图片名末七位与4000×4000地图左上角坐标来自当日实测。
+  const WX_PARTS = [
+    ['双腿', '95FC147', 2360, 1640],
+    ['躯干', '2D66EF6', 3660, 992],
+    ['手', 'FCEE278', 2920, 1024],
+    ['手', '03B9703', 3708, 2584],
+    ['头部', '924B42F', 1520, 1008],
+  ];
+  const wx = { active: false, busy: false, ready: false, sent: false };
+
+  // wxSurvey 只认原图、原位。位掩码按双腿、躯干、两只手、头部排列。
+  function wxSurvey() {
+    const map = document.getElementById('openmap');
+    const parts = Array(5).fill(null), gifts = [];
+    let mask = 0, invalid = false;
+    if (!map) return { mask, parts, gifts, invalid: true };
+    const m = map.getBoundingClientRect();
+    if (!m.width || !m.height) return { mask, parts, gifts, invalid: true };
+    for (const el of map.querySelectorAll('.dynamic-element')) {
+      if (['table', 'scroll', 'book', 'candle', 'inkpot', 'quill'].includes(el.id)) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const x = (r.x - m.x) * 4000 / m.width, y = (r.y - m.y) * 4000 / m.height;
+      const w = r.width * 4000 / m.width, h = r.height * 4000 / m.height;
+      // 实测带蝴蝶结的机器人礼盒宽66，覆盖桌面点(1940,1950)。
+      if (Math.abs(w - 66) <= 1 && x < 1940 && x + w > 1940 && y < 1950 && y + h > 1950) gifts.push(el);
+      const image = getComputedStyle(el).backgroundImage || '';
+      const i = WX_PARTS.findIndex(p => image.endsWith(p[1] + '")'));
+      if (i < 0) continue;
+      if (parts[i] || Math.abs(x - WX_PARTS[i][2]) > 1 || Math.abs(y - WX_PARTS[i][3]) > 1) invalid = true;
+      parts[i] = el;
+      mask |= 1 << i;
+    }
+    return { mask, parts, gifts, invalid };
+  }
+
+  function wxPresent() {
+    if (wx.active) return true;
+    const s = wxSurvey();
+    wx.active = !!(s.mask || s.gifts.length || hintLines().includes('照着说明书来探索'));
+    return wx.active;
+  }
+
+  // wxAssemble 允许任一只手先完成，每次只接受预期的单件消失。
+  async function wxAssemble() {
+    if (wx.busy || wx.sent || !wxPresent()) return false;
+    wx.busy = true;
+    try {
+      await closeScroll();
+      if (document.getElementById('openscroll')?.dataset?.visible === 'true') return false;
+      let s = wxSurvey();
+      while (!s.invalid && !s.gifts.length && [31, 30, 28, 24, 20, 16].includes(s.mask)) {
+        checkStop();
+        const i = s.parts.findIndex(Boolean);
+        const next = s.mask & ~(1 << i);
+        log('组装WX-78：' + WX_PARTS[i][0]);
+        if (!await clickElement(s.parts[i])) return false;
+        const changed = await waitFor(() => {
+          checkStop();
+          if (document.body.classList.contains('loading')) return false;
+          const q = wxSurvey();
+          return q.invalid || q.mask !== s.mask || q.gifts.length;
+        }, 6000, 150);
+        s = wxSurvey();
+        if (!changed || s.invalid || s.mask !== next || (next && s.gifts.length)) break;
+        if (!next) {
+          await waitFor(() => wxSurvey().gifts.length > 0, 4000, 150);
+          s = wxSurvey();
+          wx.ready = !s.invalid && !s.mask && s.gifts.length === 1;
+          if (wx.ready) return true;
+          break;
+        }
+      }
+      warn('零件或礼盒状态未确认，已停止。若已完成，请查Klei交易记录。');
+      return false;
+    } finally { wx.busy = false; }
+  }
+
+  // claimWx 仅本轮亲眼观察到头部消失且唯一礼盒出现时允许点击一次。
+  async function claimWx() {
+    if (!wx.ready || wx.busy || wx.sent) return false;
+    checkStop();
+    const s = wxSurvey();
+    if (s.invalid || s.mask || s.gifts.length !== 1) return false;
+    wx.sent = true;
+    return clickElement(s.gifts[0]);
+  }
+
   // solveToday 按服务器给的 HintKey 找对应目标
   async function solveToday() {
+    if (wxPresent()) return wxAssemble();
     let key = currentHintKey();
     const hint = hintLines();
     if (key === HATCHET_COPSE.hintKey || hatchetArtifactsPresent()) {
@@ -1386,6 +1475,7 @@
 
   // claim 对今日走受限单次门，旧日期保持原有行为
   async function claim() {
+    if (wxPresent()) return claimWx();
     if (currentHintKey() === HATCHET_COPSE.hintKey || hatchetArtifactsPresent()) return claimHatchet();
     if (currentHintKey() === GOOSE_SWAP.hintKey || gooseArtifactsPresent()) return claimGoose();
     return claimLegacy();
@@ -1554,6 +1644,8 @@
   window.sandcastles = () => buildSandcastles(SANDCASTLES['sandcastles-hint']);
   window.deerclops = () => tapDeerclops(DEERCLOPS['deerclops-hint']);
   window.firesticks = () => igniteSticks(FIRESTICKS['firesticks-hint']);
+  window.wxState = wxSurvey;
+  window.wxAssemble = wxAssemble;
   window.gooseSwap = gooseSwap;
   window.gooseState = gooseSurvey;
   window.ffhandlers = HANDLERS;
@@ -1561,6 +1653,6 @@
   window.fflastHint = () => lastHint;
 
   hookScroll();
-  log('2026.12.16 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / mapDiff() / refreshHint() / solveToday() / claim()；今日新增 hatchetCopse() / hatchetState() / hatchetClaim()');
+  log('v14 · 2026.12.16 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / mapDiff() / refreshHint() / solveToday() / claim()；今日新增 wxState() / wxAssemble()');
   if (document.visibilityState !== 'visible') warn('当前标签页在后台，请切到前台再跑');
 })();
