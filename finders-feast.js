@@ -47,6 +47,8 @@
   const CFG = {
     settle: 2500,            // 等服务器刷新 DOM 的上限
     maxClicks: 16,           // 单物件上限（木箱实际 2~7 下）
+    balloonSettle: 6000,     // 气球点击后 body.loading 的上限
+    balloonMaxClicks: 24,    // 单只气球上限（实测有一只超过 10 次）
   };
 
   // 提示标识 → 目标物件贴图哈希。每天新增时在这里加一行即可（HintKey 跑 refreshHint() 会打印）
@@ -69,6 +71,7 @@
     { match: '菇里菇怪', key: 'mushrooms-hint' },
     { match: '一身乱毛', key: 'bearger-hint' },
     { match: '我的宝贝能让它们更亮', key: 'firesticks-hint' },   // 第 24 天
+    { match: '泄了气', key: 'balloons-hint' },                  // 第 27 天
   ];
 
   // ---------------------------------------------------------------- 中断熔断
@@ -1370,8 +1373,271 @@
     return clickElement(s.gifts[0]);
   }
 
+  // ---------------------------------------------------------------- 12-28 气球堆
+  // 实机：11 个瘪气球前缀 62B605D0，每只都要多次点击；点后等 body.loading 结束，仍瘪继续同一只，
+  // 变 A8199B7D 立刻停手；另有浮动 D650719A 只作完成标志，绝不点击。
+  const BALLOONS = {
+    label: '吹起11个气球',
+    deflatedPrefix: '62B605D0',
+    inflated: 'A8199B7D',
+    floater: 'D650719A',
+    count: 11,
+    oldGift: '681C6A28',
+    candle: 'B0C07555',
+    wes: '0D41C80C',
+    gift: { hash: '3E523DE7', left: 47.6, top: 47.3 },
+  };
+  const balloonRuntime = { busy: false, observedCompletion: false, claimAttempted: false, claimInFlight: false, claimState: 'idle', clicks: 0, completed: 0 };
+
+  function balloonMap() { return document.getElementById('openmap'); }
+
+  function balloonEls() {
+    const map = balloonMap();
+    return map && typeof map.querySelectorAll === 'function' ? [...map.querySelectorAll('.dynamic-element')] : [];
+  }
+
+  // balloonGiftAt 只认今日新礼盒的贴图和实机百分比位置，旧机器人礼盒 681C6A28 不在此列。
+  function balloonGiftAt(el) {
+    const b = pctBox(el);
+    return !!b && Math.abs(b.left * 100 - BALLOONS.gift.left) <= 0.12 && Math.abs(b.top * 100 - BALLOONS.gift.top) <= 0.12;
+  }
+
+  // balloonScan 只读 #openmap 内的动态元素；每个完成气球对应 1 个 A8199B7D + 1 个 D650719A。
+  function balloonScan() {
+    const map = balloonMap();
+    const all = balloonEls();
+    const deflated = [], inflated = [], floaters = [], gifts = [], oldGifts = [], candles = [], wes = [];
+    for (const el of all) {
+      const h = hashOf(el);
+      if (h.startsWith(BALLOONS.deflatedPrefix)) deflated.push(el);
+      else if (h === BALLOONS.inflated) inflated.push(el);
+      else if (h === BALLOONS.floater) floaters.push(el);
+      else if (h === BALLOONS.gift.hash) gifts.push(el);
+      else if (h === BALLOONS.oldGift) oldGifts.push(el);
+      else if (h === BALLOONS.candle) candles.push(el);
+      else if (h === BALLOONS.wes) wes.push(el);
+    }
+    const gift = gifts.length === 1 && balloonGiftAt(gifts[0]) ? gifts[0] : null;
+    const candle = candles.length === 1 ? candles[0] : null;
+    const wesEl = wes.length === 1 ? wes[0] : null;
+    const pairsOk = !!map && inflated.length === floaters.length && inflated.length + deflated.length === BALLOONS.count;
+    let kind = 'unknown';
+    if (!map) kind = 'invalid-map';
+    else if (!pairsOk || gifts.length > 1) kind = 'ambiguous';
+    else if (deflated.length > 0) kind = gifts.length ? 'ambiguous' : 'active';
+    else if (deflated.length === 0 && inflated.length === BALLOONS.count && floaters.length === BALLOONS.count) {
+      if (gifts.length === 1 && gift && candle && wesEl) kind = 'ready';
+      else if (gifts.length === 0 && candle && wesEl) kind = 'done-no-gift';
+      else kind = 'incomplete';
+    }
+    return { kind, map, deflated, inflated, floaters, gifts, gift, oldGifts, candles, candle, wes, wesEl };
+  }
+
+  // balloonPresent 必须在 wxPresent 前判断；残留的旧机器人礼盒 681C6A28 本身不算气球标记。
+  function balloonPresent() {
+    if (balloonEls().some(e => {
+      const h = hashOf(e);
+      return h.startsWith(BALLOONS.deflatedPrefix) || h === BALLOONS.inflated || h === BALLOONS.floater || h === BALLOONS.gift.hash;
+    })) return true;
+    const text = hintLines();
+    return text.includes('泄了气') || text.includes('充太满');
+  }
+
+  function balloonSurvey() {
+    const s = balloonScan();
+    return {
+      kind: s.kind,
+      deflated: s.deflated.length,
+      inflated: s.inflated.length,
+      floaters: s.floaters.length,
+      gifts: s.gifts.length,
+      oldGifts: s.oldGifts.length,
+      candles: s.candles.length,
+      wes: s.wes.length,
+      giftId: s.gift ? s.gift.id : null,
+      observedCompletion: balloonRuntime.observedCompletion,
+      claimAttempted: balloonRuntime.claimAttempted,
+      claimInFlight: balloonRuntime.claimInFlight,
+      claimState: balloonRuntime.claimState,
+      clicks: balloonRuntime.clicks,
+      completed: balloonRuntime.completed,
+    };
+  }
+
+  // isMapPanel 只认当前 #openmap 内的 .panel-background；实机动态元素 pointer-events:none，最上层命中的是它。
+  function isMapPanel(e) {
+    if (!e || !e.classList || !e.classList.contains('panel-background')) return false;
+    const map = balloonMap();
+    if (!map) return false;
+    if (typeof map.contains === 'function') return map.contains(e);
+    if (typeof e.closest === 'function') return e.closest('#openmap') === map;
+    return false;
+  }
+
+  // aimExact 核对最上层命中：允许新礼盒本身或同地图 panel-background，其它遮挡/跨地图面板一律拒绝。
+  async function aimExact(el) {
+    el.scrollIntoView({ block: 'center', inline: 'center' });
+    await sleep(120);
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return { ok: false, reason: 'zero-size' };
+    const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+    const stack = document.elementsFromPoint(cx, cy) || [];
+    const top = stack[0] || null;
+    if (top !== el && !isMapPanel(top)) return { ok: false, reason: 'blocked' };
+    return { ok: true, cx, cy };
+  }
+
+  // solveBalloons 允许部分进度续跑；每只点后必须等 body.loading 结束，超时、异常或 stop 立即停手。
+  async function solveBalloons() {
+    const rt = balloonRuntime, maxPer = CFG.balloonMaxClicks;
+    if (rt.busy) { warn('气球流程正在运行，先等本次确认结束'); return { ok: false, status: 'busy', clicks: rt.clicks, completed: rt.completed }; }
+    if (rt.observedCompletion) { log('本页已确认11个气球全部吹起；不重复操作，领奖由单次门控制'); return { ok: true, status: 'already-solved', clicks: rt.clicks, completed: rt.completed }; }
+    rt.busy = true;
+    try {
+      await closeScroll();
+      if (document.getElementById('openscroll')?.dataset?.visible === 'true') {
+        warn('卷轴未关闭，气球点击会落空，停手'); return { ok: false, status: 'scroll-open', clicks: rt.clicks, completed: rt.completed };
+      }
+      if (!(await waitFor(() => !document.body.classList.contains('loading'), CFG.balloonSettle, 60))) {
+        warn('页面持续 loading，未点击且不领奖'); return { ok: false, status: 'loading-timeout', clicks: rt.clicks, completed: rt.completed };
+      }
+      let state = balloonScan();
+      if (state.kind === 'ready') {
+        log('页面已是完成形态；本次页面未观察到最后一只气球吹起，不自动领奖');
+        return { ok: true, status: 'ready-unverified', clicks: rt.clicks, completed: rt.completed };
+      }
+      if (state.kind === 'done-no-gift') {
+        log('页面气球已完成且没有新礼盒，按已领处理，不再点击或领奖');
+        return { ok: true, status: 'already-done', clicks: rt.clicks, completed: rt.completed };
+      }
+      if (state.kind !== 'active') {
+        warn('气球形态无法唯一识别（' + state.kind + '），未点击：' + JSON.stringify(balloonSurvey()));
+        return { ok: false, status: state.kind, clicks: rt.clicks, completed: rt.completed };
+      }
+      if (state.inflated.length) log('识别到部分进度：已吹起 ' + state.inflated.length + '/11 只，从当前页面继续');
+      while (state.kind === 'active') {
+        checkStop();
+        const target = state.deflated[0];
+        const id = target.id;
+        const wasDeflated = state.deflated.length, wasInflated = state.inflated.length, wasFloaters = state.floaters.length;
+        let attempts = 0;
+        while (true) {
+          checkStop();
+          const cur = document.getElementById(id);
+          if (!cur) { warn('气球 ' + id + ' 在点击前消失，停手且不领奖'); return { ok: false, status: 'missing-target', clicks: rt.clicks, completed: rt.completed }; }
+          const h = hashOf(cur);
+          if (h === BALLOONS.inflated) break;
+          if (!h.startsWith(BALLOONS.deflatedPrefix)) { warn('气球 ' + id + ' 变为非预期贴图 ' + h + '，停手且不领奖'); return { ok: false, status: 'unexpected', clicks: rt.clicks, completed: rt.completed }; }
+          if (attempts >= maxPer) { warn('气球 ' + id + ' 点满单只上限 ' + maxPer + ' 次仍未吹起，停手；已吹起 ' + state.inflated.length + '/11 只'); return { ok: false, status: 'max-clicks', clicks: rt.clicks, completed: rt.completed }; }
+          if (document.body.classList.contains('loading') && !(await waitFor(() => !document.body.classList.contains('loading'), CFG.balloonSettle, 60))) {
+            warn('气球 ' + id + ' 点击前页面持续 loading，停手不补点'); return { ok: false, status: 'loading-timeout', clicks: rt.clicks, completed: rt.completed };
+          }
+          const sent = await clickElement(cur);
+          attempts++; rt.clicks++;
+          if (!sent) { warn('气球 ' + id + ' 点击未派发，停手且不重试'); return { ok: false, status: 'dispatch-failed', clicks: rt.clicks, completed: rt.completed }; }
+          const reacted = await waitFor(() => {
+            if (document.body.classList.contains('loading')) return true;
+            const now = document.getElementById(id);
+            return !now || !hashOf(now).startsWith(BALLOONS.deflatedPrefix);
+          }, 1600, 40);
+          if (!reacted) { warn('气球 ' + id + ' 点击后无 loading 也无状态变化，停手'); return { ok: false, status: 'no-response', clicks: rt.clicks, completed: rt.completed }; }
+          if (document.body.classList.contains('loading')) {
+            const idle = await waitFor(() => !document.body.classList.contains('loading'), CFG.balloonSettle, 60);
+            if (!idle) { warn('气球 ' + id + ' 点击后 body.loading 超时未结束，停手且不补点'); return { ok: false, status: 'loading-timeout', clicks: rt.clicks, completed: rt.completed }; }
+          }
+          await sleep(120);
+          if (document.body.classList.contains('loading')) {
+            const idleAgain = await waitFor(() => !document.body.classList.contains('loading'), CFG.balloonSettle, 60);
+            if (!idleAgain) { warn('气球 ' + id + ' 点击后 body.loading 超时未结束，停手且不补点'); return { ok: false, status: 'loading-timeout', clicks: rt.clicks, completed: rt.completed }; }
+          }
+          const now = document.getElementById(id);
+          if (!now) { warn('气球 ' + id + ' 点击后消失，状态异常，停手且不领奖'); return { ok: false, status: 'missing-target', clicks: rt.clicks, completed: rt.completed }; }
+          const afterHash = hashOf(now);
+          if (afterHash === BALLOONS.inflated) break;
+          if (afterHash.startsWith(BALLOONS.deflatedPrefix)) {
+            if (attempts >= maxPer) { warn('气球 ' + id + ' 点满单只上限 ' + maxPer + ' 次仍瘪着，停手；已吹起 ' + state.inflated.length + '/11 只'); return { ok: false, status: 'max-clicks', clicks: rt.clicks, completed: rt.completed }; }
+            await sleep(80);
+            continue;
+          }
+          warn('气球 ' + id + ' 变为非预期贴图 ' + afterHash + '，停手且不领奖'); return { ok: false, status: 'unexpected', clicks: rt.clicks, completed: rt.completed };
+        }
+        const expectedDeflated = wasDeflated - 1, expectedInflated = wasInflated + 1, expectedFloaters = wasFloaters + 1;
+        const progressed = await waitFor(() => {
+          const q = balloonScan();
+          return q.deflated.length === expectedDeflated && q.inflated.length === expectedInflated && q.floaters.length === expectedFloaters;
+        }, CFG.settle, 60);
+        state = balloonScan();
+        if (!progressed) { warn('气球 ' + id + ' 变 A8199B7D 后数量未按预期更新（瘪 ' + state.deflated.length + ' / 升起 ' + state.inflated.length + ' / 浮动 ' + state.floaters.length + '），停手且不领奖'); return { ok: false, status: 'unexpected-progress', clicks: rt.clicks, completed: rt.completed }; }
+        rt.completed++;
+        log('气球 ' + id + ' 已吹起（本只 ' + attempts + ' 次，共剩 ' + state.deflated.length + ' 只瘪气球）');
+        if (!state.deflated.length) {
+          await waitFor(() => { const k = balloonScan().kind; return k === 'ready' || k === 'done-no-gift' || k === 'incomplete' || k === 'ambiguous'; }, CFG.balloonSettle, 60);
+          state = balloonScan();
+          break;
+        }
+        if (state.kind !== 'active') { warn('气球进度状态异常（' + state.kind + '），停手且不领奖'); return { ok: false, status: state.kind, clicks: rt.clicks, completed: rt.completed }; }
+        await sleep(100);
+      }
+      if (state.kind !== 'ready') { warn('11个气球已吹起，但完成标志不齐（' + state.kind + '），不自动领奖'); return { ok: false, status: state.kind, clicks: rt.clicks, completed: rt.completed }; }
+      rt.observedCompletion = true;
+      ok('完成形态已确认：11个A8199B7D、11个D650719A、唯一新礼盒、烛台和韦斯齐全；领奖门已打开');
+      return { ok: true, status: 'ready', clicks: rt.clicks, completed: rt.completed };
+    } finally { rt.busy = false; }
+  }
+
+  // claimBalloons 只在本次页面亲见最后1个瘪气球变0且完成标志齐全后派发一次点击；旧礼盒和重载完成态绝不点。
+  async function claimBalloons() {
+    const rt = balloonRuntime;
+    if (rt.claimAttempted || rt.claimInFlight) { warn('今日礼盒已派发或正在确认中，不并发重复点击；到账以交易页为准'); return false; }
+    if (!rt.observedCompletion) { warn('本页未亲自确认最后一口气球完成且完成标志齐全，不能区分已领与未领，不自动领奖'); return false; }
+    if (rt.busy) { warn('气球流程正在运行，暂不领奖'); return false; }
+    checkStop();
+    rt.claimInFlight = true;
+    try {
+      if (document.body.classList.contains('loading') && !(await waitFor(() => !document.body.classList.contains('loading'), CFG.balloonSettle, 60))) {
+        warn('页面持续 loading，暂不领奖'); return false;
+      }
+      checkStop();
+      const s = balloonScan();
+      if (s.oldGifts.length) {
+        warn('页面仍有旧机器人礼盒 681C6A28，未刷新干净，不领奖；请先刷新卷轴，待旧礼盒消失后再试');
+        return false;
+      }
+      if (s.kind !== 'ready' || !s.gift || s.gifts.length !== 1 || s.candles.length !== 1 || s.wes.length !== 1) {
+        warn('未同时确认11个气球升起、唯一新礼盒、烛台和韦斯，不领奖');
+        return false;
+      }
+      const aim = await aimExact(s.gift);
+      if (!aim.ok) {
+        warn(aim.reason === 'blocked' ? '新礼盒位置被其它元素遮挡，未派发点击；请先处理遮挡后再试' : '新礼盒尺寸异常，未派发点击');
+        return false;
+      }
+      checkStop();
+      rt.claimAttempted = true;
+      rt.claimState = 'dispatching';
+      const sent = clickAt(aim.cx, aim.cy);
+      if (!sent) { rt.claimState = 'dispatch-failed'; warn('今日礼盒点击未派发；已锁定，不重试'); return false; }
+      rt.claimState = 'dispatched';
+      log('已派发唯一一次今日礼盒点击；到账去 Klei 交易页核对');
+      if (document.body.classList.contains('loading')) await waitFor(() => !document.body.classList.contains('loading'), CFG.balloonSettle, 60);
+      await waitFor(() => balloonScan().gifts.length === 0, 2500, 80);
+      const after = balloonScan();
+      if (after.gifts.length === 0) { rt.claimState = 'claimed'; ok('页面新礼盒已消失；请到 Klei 交易页核实奖励（未核验到账）'); return true; }
+      rt.claimState = 'unconfirmed';
+      warn('新礼盒已点击一次，未从本页确认结果；不重试，请到交易页核对');
+      return false;
+    } finally {
+      rt.claimInFlight = false;
+    }
+  }
+
   // solveToday 按服务器给的 HintKey 找对应目标
   async function solveToday() {
+    if (balloonPresent()) {
+      log('今天是气球任务：' + BALLOONS.label);
+      const result = await solveBalloons();
+      return !!result.ok;
+    }
     if (wxPresent()) return wxAssemble();
     let key = currentHintKey();
     const hint = hintLines();
@@ -1475,6 +1741,7 @@
 
   // claim 对今日走受限单次门，旧日期保持原有行为
   async function claim() {
+    if (balloonPresent()) return claimBalloons();
     if (wxPresent()) return claimWx();
     if (currentHintKey() === HATCHET_COPSE.hintKey || hatchetArtifactsPresent()) return claimHatchet();
     if (currentHintKey() === GOOSE_SWAP.hintKey || gooseArtifactsPresent()) return claimGoose();
@@ -1648,11 +1915,14 @@
   window.wxAssemble = wxAssemble;
   window.gooseSwap = gooseSwap;
   window.gooseState = gooseSurvey;
+  window.balloonState = balloonSurvey;
+  window.balloonSolve = solveBalloons;
+  window.balloonClaim = claimBalloons;
   window.ffhandlers = HANDLERS;
   window.ffcfg = CFG;
   window.fflastHint = () => lastHint;
 
   hookScroll();
-  log('v14 · 2026.12.16 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / mapDiff() / refreshHint() / solveToday() / claim()；今日新增 wxState() / wxAssemble()');
+  log('v15 · 2026.12.16 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / mapDiff() / refreshHint() / solveToday() / claim()；今日新增 balloonState() / balloonSolve() / balloonClaim()');
   if (document.visibilityState !== 'visible') warn('当前标签页在后台，请切到前台再跑');
 })();
