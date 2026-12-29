@@ -1631,8 +1631,132 @@
     }
   }
 
+  // SPIDER 按实机点击顺序记录贴图和地图百分比，避免把昨天残留的气球当作今日目标。
+  const SPIDER = {
+    nests: [['EFB307BA', 67.6, 43], ['EFB307BA', 74.1, 38.5], ['99F34074', 77, 38], ['12F29027', 80, 37]],
+    queen: ['12FFD228', 76.6, 43],
+    kids: [
+      ['69BEA180', 67, 45.6], ['18D1772A', 63.1, 36.2], ['69BEA180', 68, 50],
+      ['69BEA180', 69.8, 36.2], ['A14779D4', 71.4, 46.2], ['18D1772A', 72.2, 42],
+      ['69BEA180', 74, 36], ['A14779D4', 82.5, 47.1], ['18D1772A', 72.2, 33],
+      ['69BEA180', 81, 40], ['A14779D4', 84, 42],
+    ],
+    candle: ['D23E9F4C', 50.6, 47.45],
+    lit: ['B0C07555', 50.6, 47.45],
+    webber: ['6EF4E1FD', 86.3, 49.3],
+    gift: ['DD097A5F', 47.6, 47.6],
+  };
+  const spiderRuntime = { busy: false, observed: false, attempted: false };
+
+  // spiderPresent 同时支持卷轴文字与地图识别；未知提示键不猜测。
+  function spiderPresent() {
+    return spiderRuntime.busy || spiderRuntime.observed || hintLines().includes('凑齐一打孩子') ||
+      balloonEls().some(e => [SPIDER.queen[0], SPIDER.gift[0]].includes(hashOf(e)));
+  }
+
+  // spiderScan 只接受与已验证路径一致的连续进度。
+  function spiderScan() {
+    const groups = new Map();
+    for (const el of balloonEls()) {
+      const h = hashOf(el);
+      if (!groups.has(h)) groups.set(h, []);
+      groups.get(h).push(el);
+    }
+    const group = h => groups.get(h) || [];
+    const find = ([hash, x, y]) => {
+      const matches = group(hash).filter(el => {
+        const b = pctBox(el);
+        return b && Math.abs(b.left * 100 - x) < 0.01 && Math.abs(b.top * 100 - y) < 0.01;
+      });
+      return matches.length === 1 ? matches[0] : null;
+    };
+    const countOf = specs => [...new Set(specs.map(a => a[0]))].reduce((n, h) => n + group(h).length, 0);
+    const count = countOf(SPIDER.kids);
+    const nests = SPIDER.nests.map(find), queen = find(SPIDER.queen);
+    const valid = queen && group(SPIDER.queen[0]).length === 1 && nests.every(Boolean) &&
+      countOf(SPIDER.nests) === nests.length && count <= SPIDER.kids.length &&
+      SPIDER.kids.slice(0, count).every(find);
+    const gift = find(SPIDER.gift);
+    const markers = [SPIDER.lit, SPIDER.webber, SPIDER.gift];
+    let kind = 'unknown', target = null;
+    if (valid && count === SPIDER.kids.length && markers.every(find) && countOf(markers) === 3 && !group(SPIDER.candle[0]).length) {
+      kind = 'ready';
+      target = gift;
+    } else if (valid && find(SPIDER.candle) && !countOf(markers)) {
+      kind = count === SPIDER.kids.length ? 'queen' : 'nest';
+      target = kind === 'queen' ? queen : nests[Math.floor(count / 3)];
+    }
+    return { count, kind, target };
+  }
+
+  function spiderState() {
+    const { count, kind } = spiderScan();
+    return { count, kind, ...spiderRuntime };
+  }
+
+  const spiderIdle = () => !document.body.classList.contains('loading') &&
+    document.getElementById('openscroll')?.dataset?.visible !== 'true';
+
+  // spiderClick 使用实测的贴图内落点，滚动后重新核对状态和遮挡。
+  async function spiderClick(s) {
+    const el = s.target;
+    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    await sleep(120);
+    const now = spiderScan();
+    if (!running || !spiderIdle() || now.target !== el || now.count !== s.count || now.kind !== s.kind) return false;
+    const r = el.getBoundingClientRect();
+    const x = r.x + r.width * (s.kind === 'queen' ? 0.42 : s.kind === 'nest' ? 0.41 : 0.5);
+    const y = r.y + r.height * (s.kind === 'nest' ? [0.65, 0.64, 0.41, 0.63][Math.floor(s.count / 3)] : s.kind === 'queen' ? 0.41 : 0.5);
+    const top = document.elementsFromPoint(x, y)[0];
+    return r.width > 1 && r.height > 1 && (top === el || isMapPanel(top)) && clickAt(x, y);
+  }
+
+  // spiderSolve 每步只派发一次，等新增一只或女王完成标志，超时不补点。
+  async function spiderSolve() {
+    const rt = spiderRuntime;
+    if (rt.busy || !running) return false;
+    rt.busy = true;
+    try {
+      await closeScroll();
+      if (!await waitFor(spiderIdle, 15000)) return false;
+      for (let i = 0; i <= SPIDER.kids.length; i++) {
+        const s = spiderScan();
+        if (s.kind === 'ready') return rt.observed;
+        if (!s.target || !await spiderClick(s)) return false;
+        const queen = s.kind === 'queen';
+        const changed = await waitFor(() => {
+          if (!running) return true;
+          if (!spiderIdle()) return false;
+          const next = spiderScan();
+          return queen ? next.kind === 'ready' : next.count !== s.count || next.kind !== s.kind;
+        }, 20000, 100);
+        if (!changed || !running) return false;
+        const next = spiderScan();
+        if (queen) {
+          rt.observed = next.kind === 'ready';
+          return rt.observed;
+        }
+        if (next.count !== s.count + 1 || !['nest', 'queen'].includes(next.kind)) return false;
+        log('本题新增蜘蛛：' + next.count + '/' + SPIDER.kids.length);
+      }
+      return false;
+    } finally { rt.busy = false; }
+  }
+
+  // spiderClaim 本页亲见女王完成才允许点一次，结果不明也不重试。
+  async function spiderClaim() {
+    const rt = spiderRuntime;
+    if (!rt.observed || rt.busy || rt.attempted || !running || !spiderIdle()) return false;
+    const s = spiderScan();
+    if (s.kind !== 'ready') return false;
+    rt.attempted = true;
+    return spiderClick(s);
+  }
+
+
   // solveToday 按服务器给的 HintKey 找对应目标
   async function solveToday() {
+    if (spiderPresent()) return spiderSolve();
     if (balloonPresent()) {
       log('今天是气球任务：' + BALLOONS.label);
       const result = await solveBalloons();
@@ -1741,6 +1865,7 @@
 
   // claim 对今日走受限单次门，旧日期保持原有行为
   async function claim() {
+    if (spiderPresent()) return spiderClaim();
     if (balloonPresent()) return claimBalloons();
     if (wxPresent()) return claimWx();
     if (currentHintKey() === HATCHET_COPSE.hintKey || hatchetArtifactsPresent()) return claimHatchet();
@@ -1915,6 +2040,9 @@
   window.wxAssemble = wxAssemble;
   window.gooseSwap = gooseSwap;
   window.gooseState = gooseSurvey;
+  window.spiderState = spiderState;
+  window.spiderSolve = spiderSolve;
+  window.spiderClaim = spiderClaim;
   window.balloonState = balloonSurvey;
   window.balloonSolve = solveBalloons;
   window.balloonClaim = claimBalloons;
@@ -1923,6 +2051,6 @@
   window.fflastHint = () => lastHint;
 
   hookScroll();
-  log('v15 · 2026.12.16 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / mapDiff() / refreshHint() / solveToday() / claim()；今日新增 balloonState() / balloonSolve() / balloonClaim()');
+  log('26.12.29 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / mapDiff() / refreshHint() / solveToday() / claim()；今日新增 spiderState() / spiderSolve() / spiderClaim()');
   if (document.visibilityState !== 'visible') warn('当前标签页在后台，请切到前台再跑');
 })();
