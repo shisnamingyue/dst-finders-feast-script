@@ -6,13 +6,13 @@
 //   1. 登录 Klei 账号，打开活动页
 //   2. 按 F12（或 Ctrl+Shift+I）打开开发者工具，切到 Console / 控制台
 //   3. 全选本文件内容复制，粘进控制台，回车加载
-//   4. 输入 auto() 回车，等日志停在「全流程结束」
+//   4. 输入 auto() 回车，等日志停在「解谜完成」
 //
 // auto() 
 //   ① 关闭再打开桌上的卷轴，取当天提示
 //   ② 清掉当天目标：认识的日子按贴图直接清，没见过的日子自动逐个试探
 //      场景里的物件，谁有反应就点到它不再变化
-//   ③ 点弹出的礼物图标回到圣诞桌，再点今日礼物盒
+//   解谜完成后停止，奖励自动到账。
 //
 // 常用指令
 //   auto()     自动
@@ -99,9 +99,10 @@
     return true;
   }
 
-  async function clickElement(el, fx = 0.5, fy = 0.5) {
+  async function clickElement(el, fx = 0.5, fy = 0.5, shouldStop = null) {
     el.scrollIntoView({ block: 'center', inline: 'center' });
     await sleep(120);
+    if (shouldStop && shouldStop()) return false;
     const r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return false;
     return clickAt(r.x + r.width * fx, r.y + r.height * fy);
@@ -265,7 +266,7 @@
   }
 
   // ---------------------------------------------------------------- 扫描
-  const RESERVED = ['table', 'candle', 'inkpot', 'quill', 'scroll'];
+  const RESERVED = ['table', 'candle', 'inkpot', 'quill', 'scroll', 'book', 'gift-tab'];
 
   function snapshot() {
     const m = new Map();
@@ -288,7 +289,24 @@
     });
   }
 
-  // sweep 逐点扫秒，不依赖哈希
+  // sweepFinished 只读判断礼盒是否已出现，避免把它或后续物件当作试点目标。
+  function sweepFinished() {
+    const panel = document.getElementById('opengift');
+    if (panel && panel.getBoundingClientRect().width > 0 && getComputedStyle(panel).visibility !== 'hidden') return true;
+    const table = document.getElementById('table')?.getBoundingClientRect();
+    const gifts = [GOOSE_SWAP.ready.gift.hash, HATCHET_COPSE.gift, BALLOONS.oldGift, BALLOONS.gift.hash, SPIDER.gift[0]];
+    return pool().some(el => {
+      if (RESERVED.includes(el.id)) return false;
+      if (gifts.includes(hashOf(el))) return true;
+      if (!table || !table.width || !table.height) return false;
+      const r = el.getBoundingClientRect();
+      const x = r.x + r.width / 2, y = r.y + r.height / 2;
+      return r.width > 0 && r.height > 0 && x >= table.x && x <= table.right &&
+        y >= table.y - table.height * 0.5 && y <= table.bottom;
+    });
+  }
+
+  // sweep 遇到完成提示立即停止。
   async function sweep(limit = 0) {
     await closeScroll();
     const t0 = Date.now();
@@ -296,17 +314,23 @@
     if (limit) ids = ids.slice(0, limit);
     log('全扫开始：候选 ' + ids.length + ' 个，每个最多试 3 下，没反应的跳过');
     let hits = 0, clicks = 0;
-    for (let i = 0; i < ids.length; i++) {
+    scanLoop: for (let i = 0; i < ids.length; i++) {
       checkStop();
       const id = ids[i];
       let el = document.getElementById(id);
       if (!el) continue;
       let responded = false;
       for (let probe = 0; probe < 3 && !responded; probe++) {
+        if (sweepFinished()) break scanLoop;
         const before = snapshot();
-        await clickElement(el); clicks++;
+        if (!await clickElement(el, 0.5, 0.5, sweepFinished)) {
+          if (sweepFinished()) break scanLoop;
+          break;
+        }
+        clicks++;
         const anim = animating();
         await waitReady(300, 1400);
+        if (sweepFinished()) break scanLoop;
         responded = anim || diffCount(before, snapshot()) > 0;
         el = document.getElementById(id);
         if (!el) break;
@@ -318,17 +342,23 @@
         checkStop();
         el = document.getElementById(id);
         if (!el) break;
+        if (sweepFinished()) break scanLoop;
         const before = snapshot();
-        await clickElement(el); clicks++;
+        if (!await clickElement(el, 0.5, 0.5, sweepFinished)) {
+          if (sweepFinished()) break scanLoop;
+          break;
+        }
+        clicks++;
         const anim = animating();
         await waitReady(300, 1400);
+        if (sweepFinished()) break scanLoop;
         if (!(anim || diffCount(before, snapshot()) > 0)) break;
       }
       log(id + ' 处理完毕');
     }
     const secs = Math.round((Date.now() - t0) / 1000);
     ok('全扫结束：有反应 ' + hits + ' 个，共点击 ' + clicks + ' 次，用时 ' + secs + ' 秒');
-    return { hits, clicks, secs };
+    return { hits, clicks, secs, completed: sweepFinished() };
   }
 
   // 升级任务：同一只生物点一次换一档贴图，点到最终形态（第 13 天鱼人：趴→蹲→站）
@@ -781,7 +811,7 @@
     return pool().some(crow => cfg.crows.includes(hashOf(crow)) && Math.hypot(pctCenter(crow)[0] - bx, pctCenter(crow)[1] - by) < cfg.near);
   }
 
-  // clearCrowBugs 每只虫点到邻近出现乌鸦即换下一只；无响应或到上限返回 false 防误领礼盒
+  // clearCrowBugs 每只虫点到邻近出现乌鸦即换下一只；无响应或到上限返回 false
   async function clearCrowBugs(cfg) {
     await closeScroll();
     const bugs = () => pool().filter(el => hashOf(el) === cfg.bug);
@@ -840,7 +870,7 @@
     },
   };
 
-  // buildSandcastles 每个沙堆只点一次已实测的局部命中点；五处原沙堆都换掉才返回 true，未完成不领奖
+  // buildSandcastles 每个沙堆只点一次已实测的局部命中点；五处原沙堆都换掉才返回 true
   async function buildSandcastles(cfg) {
     await closeScroll();
     const isHole = el => cfg.holes.includes(hashOf(el));
@@ -901,7 +931,7 @@
     },
   };
 
-  // tapDeerclops 点一次可见眼珠；原贴图消失或换型才算完成，点空立即停下，未确认不领奖
+  // tapDeerclops 点一次可见眼珠；原贴图消失或换型才算完成，点空立即停下
   async function tapDeerclops(cfg) {
     await closeScroll();
     const isTarget = el => cfg.hashes.includes(hashOf(el));
@@ -928,6 +958,57 @@
     if (left === 0) { ok(cfg.label + '：独眼鹿已消失，任务完成'); return true; }
     warn(cfg.label + '：目标已响应但场上还剩 ' + left + ' 只，未确认完成');
     return false;
+  }
+
+  // 每日训练（2026-12-23）：三件器材排在整张地图的固定落点，各点一次即消失。
+  // sx/sy 把原生滚动条滑块行程归一化：实拍包围盒竖滑块顶端 139~872（行程 733）、
+  // 横滑块左端 39~1067（行程 1028）。fx/fy 是 1584×1019 视口内的实拍落点比例。
+  // 证据：12-23 哑铃/实心球/壶铃的点击前、点击后截图（CUA attachments）；只用于尚未点过的页面。
+  const DAILY_TRAINING = {
+    label: '每日训练',
+    targets: [
+      {
+        label: '哑铃', sx: 503 / 1028, sy: 372 / 733, fx: 765 / 1584, fy: 926 / 1019,
+        where: '红桌正下方雪地与草地交界的黑色哑铃',
+      },
+      {
+        label: '实心球', sx: 584 / 1028, sy: 194 / 733, fx: 808 / 1584, fy: 836 / 1019,
+        where: '大沼泽池右下岸、横木左边小池右上的棕色缝线球',
+      },
+      {
+        label: '壶铃', sx: 1021 / 1028, sy: 194 / 733, fx: 982 / 1584, fy: 380 / 1019,
+        where: '右上草地兔子与野猪之间的黑色带把壶铃',
+      },
+    ],
+  };
+
+  // 每件只派发一次完整指针链；快照有变化才换下一件，点空/无响应立即停，绝不连点。
+  async function trainDaily(cfg) {
+    await closeScroll();
+    for (const t of cfg.targets) {
+      checkStop();
+      const root = document.scrollingElement || document.documentElement;
+      const maxX = Math.max(0, root.scrollWidth - root.clientWidth);
+      const maxY = Math.max(0, root.scrollHeight - root.clientHeight);
+      window.scrollTo(Math.round(maxX * t.sx), Math.round(maxY * t.sy));
+      await sleep(260);
+      const px = Math.round(innerWidth * t.fx), py = Math.round(innerHeight * t.fy);
+      if (px <= 0 || py <= 0 || px >= innerWidth || py >= innerHeight) {
+        warn(cfg.label + ' ' + t.label + '：换算落点 ' + px + ',' + py + ' 不在视口，停下');
+        return false;
+      }
+      const before = snapshot();
+      log(cfg.label + ' ' + t.label + '（' + t.where + '）：点一次 ' + px + ',' + py);
+      const sent = clickAt(px, py);
+      if (!sent) { warn(cfg.label + ' ' + t.label + '：点击未派发，停下'); return false; }
+      await waitReady(300, 1800);
+      const changed = await waitFor(() => diffCount(before, snapshot()) > 0, 1800, 80);
+      if (!changed) { warn(cfg.label + ' ' + t.label + '：点一次无响应，停止重试'); return false; }
+      log(cfg.label + ' ' + t.label + '已响应（只点一次）');
+      await sleep(180);
+    }
+    ok(cfg.label + '：三件器材均已单点并得到响应');
+    return true;
   }
 
   // 五根木棒（2026-12-24）：先取右下打火机，再逐根点木棒；每次点火消耗打火机，五根全亮才出礼盒
@@ -1066,8 +1147,7 @@
       woody: { hash: '7D2A2130', left: 52, top: 59.5 },
     },
   };
-  // 领奖后重新加载仍看到同一份完成态和礼盒；只能在本次页面生命周期亲自确认最后一步后才领。
-  const gooseRuntime = { busy: false, observedCompletion: false, claimAttempted: false, claimState: 'idle' };
+  const gooseRuntime = { busy: false };
 
   // gooseAt 判断贴图哈希和面板百分比位置是否与实机记录一致
   function gooseAt(el, spec) {
@@ -1096,7 +1176,7 @@
     return { kind: birds.length > 1 ? 'ambiguous' : 'unknown', stage: -1, birds, gift, woody, candle };
   }
 
-  // gooseArtifactsPresent 用今日独有的贴图识别页面，避免未取到 HintKey 时误走旧领奖
+  // gooseArtifactsPresent 用今日独有的贴图识别页面
   function gooseArtifactsPresent() {
     const marks = new Set(['E65B8A7B', '0DFA9B9C', GOOSE_SWAP.ready.candle.hash, GOOSE_SWAP.ready.gift.hash, GOOSE_SWAP.ready.woody.hash]);
     return pool().some(e => marks.has(hashOf(e)));
@@ -1118,11 +1198,11 @@
       await waitReady(300, cfg.settle);
       let state = gooseSurvey();
       if (state.kind === 'ready') {
-        log('页面已是完成形态；本次页面未观察到换位完成，不自动领奖');
+        log('页面已是完成形态，不再点击');
         return { ok: true, status: 'ready-unverified', clicks: 0, accepted: state.stage };
       }
       if (state.kind === 'done-no-gift') {
-        log('页面已完成且桌面没有新礼盒，按已领处理，不再点击或领奖');
+        log('页面已完成且桌面没有新礼盒，不再点击');
         return { ok: true, status: 'already-done', clicks: 0, accepted: state.stage };
       }
       if (state.kind !== 'stage') { warn('鹅人排列无法唯一识别（' + state.kind + '），未点击'); return { ok: false, status: state.kind, clicks }; }
@@ -1153,8 +1233,7 @@
         }
         state = after;
       }
-      gooseRuntime.observedCompletion = true;
-      ok('7 次全部确认：伍迪在火堆旁，新礼盒在桌上；领奖门已打开');
+      ok('7 次全部确认：伍迪在火堆旁，新礼盒在桌上');
       return { ok: true, status: 'ready', clicks, accepted: 7 };
     } finally { gooseRuntime.busy = false; }
   }
@@ -1175,12 +1254,10 @@
     trees: 6,
     litCandle: 'B0C07555',
     gift: '6A4DC8C8',
-    giftId: '410000200',
     // 五次砍倒后斧头刷新位置（百分比左上角）；仅作日志/离线回放依据，运行时不靠坐标猜。
     axeSpawns: [[9, 42.2], [81.3, 29], [30, 76], [61.4, 72.4], [81.3, 29], [9, 42.2]],
   };
-  // 关闭门只在本次页面生命周期亲自确认完成或实际派发过领奖点击后打开；重载后的完成态不自动领奖。
-  const hatchetRuntime = { busy: false, observedCompletion: false, claimAttempted: false, claimState: 'idle', axePicks: 0, chops: 0, clicks: 0 };
+  const hatchetRuntime = { busy: false, observedCompletion: false, axePicks: 0, chops: 0, clicks: 0 };
 
   // hatchetSurvey 只读页面现有节点，按实机贴图和计数分类；新页面不通过坐标或 id 猜目标。
   function hatchetSurvey() {
@@ -1205,7 +1282,7 @@
     return { kind, axe, trees, stumps, gifts, gift, lit };
   }
 
-  // hatchetArtifactsPresent 认出今日页面独有贴图，避免没抓到 HintKey 时错误走旧领奖。
+  // hatchetArtifactsPresent 认出今日页面独有贴图。
   function hatchetArtifactsPresent() {
     const marks = new Set([HATCHET_COPSE.axe, HATCHET_COPSE.tree, HATCHET_COPSE.stump, HATCHET_COPSE.gift]);
     return pool().some(e => marks.has(hashOf(e)));
@@ -1213,18 +1290,18 @@
 
   function hatchetSummary(s) { return { kind: s.kind, axe: s.axe.length, trees: s.trees.length, stumps: s.stumps.length, gifts: s.gifts.length, lit: s.lit }; }
 
-  // hatchetCopse 逐轮取斧、挥砍并等服务器形态验收；任一轮未确认就停手，绝不盲目补点或领奖。
+  // hatchetCopse 逐轮取斧、挥砍并等服务器形态验收；任一轮未确认就停手，绝不盲目补点。
   async function hatchetCopse() {
     const cfg = HATCHET_COPSE, rt = hatchetRuntime;
     if (rt.busy) { warn('斧头流程正在运行，先等本次确认结束'); return { ok: false, status: 'busy', chops: rt.chops }; }
-    if (rt.observedCompletion) { log('本页已确认砍完六棵；不重复操作，领奖由单次门控制'); return { ok: true, status: 'already-solved', chops: rt.chops }; }
+    if (rt.observedCompletion) { log('本页已确认砍完六棵；不重复操作'); return { ok: true, status: 'already-solved', chops: rt.chops }; }
     rt.busy = true;
     try {
       await closeScroll();
       await waitReady(300, cfg.settle);
       let s = hatchetSurvey();
-      if (s.kind === 'ready') { log('页面已是完成形态；本次页面未观察到六次挥砍，不自动领奖'); return { ok: true, status: 'ready-unverified', chops: 0 }; }
-      if (s.kind === 'done-no-gift') { log('页面六棵已倒且没有新礼盒，按已领处理，不再点击或领奖'); return { ok: true, status: 'already-done', chops: 0 }; }
+      if (s.kind === 'ready') { log('页面已是完成形态，不再点击'); return { ok: true, status: 'ready-unverified', chops: 0 }; }
+      if (s.kind === 'done-no-gift') { log('页面六棵已倒且没有新礼盒，不再点击'); return { ok: true, status: 'already-done', chops: 0 }; }
       if (s.kind !== 'active') { warn('斧头任务形态无法识别（' + s.kind + '），未点击：' + JSON.stringify(hatchetSummary(s))); return { ok: false, status: s.kind, chops: 0 }; }
       if (s.stumps.length > 0) log('识别到部分进度：已倒 ' + s.stumps.length + '/6 棵，从当前页面继续');
       while (s.kind === 'active' && s.trees.length > 0) {
@@ -1255,36 +1332,13 @@
       s = hatchetSurvey();
       if (s.kind !== 'ready' || !s.gift) { warn('六轮结束但未达到实机完成形态：' + JSON.stringify(hatchetSummary(s))); return { ok: false, status: 'incomplete', chops: rt.chops }; }
       rt.observedCompletion = true;
-      ok('完成形态已确认：六棵树桩、无斧头、烛台点亮、桌上唯一礼盒；领奖门已打开');
+      ok('完成形态已确认：六棵树桩、无斧头、烛台点亮、桌上唯一礼盒');
       return { ok: true, status: 'ready', chops: rt.chops, axePicks: rt.axePicks };
     } finally { rt.busy = false; }
   }
 
-  // hatchetClaim 只在本次页面已确认六棵倒完、礼盒唯一且从未派发过时点一次；派发后无论响应如何永久锁住。
-  async function claimHatchet() {
-    const rt = hatchetRuntime;
-    if (rt.claimAttempted) { warn('今日礼盒已派发过或正在派发，不再点击；到账以 Klei 交易页为准'); return false; }
-    if (!rt.observedCompletion) { warn('本页未亲自确认从斧头任务到完成，不能区分已领与未领，不自动领奖'); return false; }
-    const state = hatchetSurvey();
-    if (state.kind !== 'ready' || !state.gift || state.gift.id !== HATCHET_COPSE.giftId) { warn('未同时确认六树桩、点亮烛台和唯一今日礼盒，不领奖'); return false; }
-    rt.claimAttempted = true;
-    rt.claimState = 'dispatching';
-    const sent = await clickElement(state.gift);
-    if (!sent) { rt.claimState = 'dispatch-failed'; warn('今日礼盒点击未派发；已锁定，不重试'); return false; }
-    rt.claimState = 'dispatched';
-    log('已派发唯一一次今日礼盒点击；到账去 Klei 交易页核对');
-    await waitFor(() => hatchetSurvey().kind !== 'ready', 2500, 80);
-    const after = hatchetSurvey();
-    if (after.kind === 'done-no-gift') { rt.claimState = 'claimed'; ok('页面礼盒已消失；请到 Klei 交易页核实奖励'); return true; }
-    rt.claimState = 'unconfirmed';
-    warn('礼盒已点击一次，未从本页确认结果；不重试，请到 Klei 交易页核对');
-    return false;
-  }
-
   window.hatchetCopse = hatchetCopse;
   window.hatchetState = hatchetSurvey;
-  window.hatchetClaim = claimHatchet;
-
   // 12-27 WX-78。图片名末七位与4000×4000地图左上角坐标来自当日实测。
   const WX_PARTS = [
     ['双腿', '95FC147', 2360, 1640],
@@ -1293,7 +1347,7 @@
     ['手', '03B9703', 3708, 2584],
     ['头部', '924B42F', 1520, 1008],
   ];
-  const wx = { active: false, busy: false, ready: false, sent: false };
+  const wx = { active: false, busy: false };
 
   // wxSurvey 只认原图、原位。位掩码按双腿、躯干、两只手、头部排列。
   function wxSurvey() {
@@ -1330,7 +1384,7 @@
 
   // wxAssemble 允许任一只手先完成，每次只接受预期的单件消失。
   async function wxAssemble() {
-    if (wx.busy || wx.sent || !wxPresent()) return false;
+    if (wx.busy || !wxPresent()) return false;
     wx.busy = true;
     try {
       await closeScroll();
@@ -1353,24 +1407,13 @@
         if (!next) {
           await waitFor(() => wxSurvey().gifts.length > 0, 4000, 150);
           s = wxSurvey();
-          wx.ready = !s.invalid && !s.mask && s.gifts.length === 1;
-          if (wx.ready) return true;
+          if (!s.invalid && !s.mask && s.gifts.length === 1) return true;
           break;
         }
       }
       warn('零件或礼盒状态未确认，已停止。若已完成，请查Klei交易记录。');
       return false;
     } finally { wx.busy = false; }
-  }
-
-  // claimWx 仅本轮亲眼观察到头部消失且唯一礼盒出现时允许点击一次。
-  async function claimWx() {
-    if (!wx.ready || wx.busy || wx.sent) return false;
-    checkStop();
-    const s = wxSurvey();
-    if (s.invalid || s.mask || s.gifts.length !== 1) return false;
-    wx.sent = true;
-    return clickElement(s.gifts[0]);
   }
 
   // ---------------------------------------------------------------- 12-28 气球堆
@@ -1387,7 +1430,7 @@
     wes: '0D41C80C',
     gift: { hash: '3E523DE7', left: 47.6, top: 47.3 },
   };
-  const balloonRuntime = { busy: false, observedCompletion: false, claimAttempted: false, claimInFlight: false, claimState: 'idle', clicks: 0, completed: 0 };
+  const balloonRuntime = { busy: false, observedCompletion: false, clicks: 0, completed: 0 };
 
   function balloonMap() { return document.getElementById('openmap'); }
 
@@ -1456,9 +1499,6 @@
       wes: s.wes.length,
       giftId: s.gift ? s.gift.id : null,
       observedCompletion: balloonRuntime.observedCompletion,
-      claimAttempted: balloonRuntime.claimAttempted,
-      claimInFlight: balloonRuntime.claimInFlight,
-      claimState: balloonRuntime.claimState,
       clicks: balloonRuntime.clicks,
       completed: balloonRuntime.completed,
     };
@@ -1474,24 +1514,11 @@
     return false;
   }
 
-  // aimExact 核对最上层命中：允许新礼盒本身或同地图 panel-background，其它遮挡/跨地图面板一律拒绝。
-  async function aimExact(el) {
-    el.scrollIntoView({ block: 'center', inline: 'center' });
-    await sleep(120);
-    const r = el.getBoundingClientRect();
-    if (r.width < 2 || r.height < 2) return { ok: false, reason: 'zero-size' };
-    const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
-    const stack = document.elementsFromPoint(cx, cy) || [];
-    const top = stack[0] || null;
-    if (top !== el && !isMapPanel(top)) return { ok: false, reason: 'blocked' };
-    return { ok: true, cx, cy };
-  }
-
   // solveBalloons 允许部分进度续跑；每只点后必须等 body.loading 结束，超时、异常或 stop 立即停手。
   async function solveBalloons() {
     const rt = balloonRuntime, maxPer = CFG.balloonMaxClicks;
     if (rt.busy) { warn('气球流程正在运行，先等本次确认结束'); return { ok: false, status: 'busy', clicks: rt.clicks, completed: rt.completed }; }
-    if (rt.observedCompletion) { log('本页已确认11个气球全部吹起；不重复操作，领奖由单次门控制'); return { ok: true, status: 'already-solved', clicks: rt.clicks, completed: rt.completed }; }
+    if (rt.observedCompletion) { log('本页已确认11个气球全部吹起；不重复操作'); return { ok: true, status: 'already-solved', clicks: rt.clicks, completed: rt.completed }; }
     rt.busy = true;
     try {
       await closeScroll();
@@ -1499,15 +1526,15 @@
         warn('卷轴未关闭，气球点击会落空，停手'); return { ok: false, status: 'scroll-open', clicks: rt.clicks, completed: rt.completed };
       }
       if (!(await waitFor(() => !document.body.classList.contains('loading'), CFG.balloonSettle, 60))) {
-        warn('页面持续 loading，未点击且不领奖'); return { ok: false, status: 'loading-timeout', clicks: rt.clicks, completed: rt.completed };
+        warn('页面持续 loading，未点击'); return { ok: false, status: 'loading-timeout', clicks: rt.clicks, completed: rt.completed };
       }
       let state = balloonScan();
       if (state.kind === 'ready') {
-        log('页面已是完成形态；本次页面未观察到最后一只气球吹起，不自动领奖');
+        log('页面已是完成形态，不再点击');
         return { ok: true, status: 'ready-unverified', clicks: rt.clicks, completed: rt.completed };
       }
       if (state.kind === 'done-no-gift') {
-        log('页面气球已完成且没有新礼盒，按已领处理，不再点击或领奖');
+        log('页面气球已完成且没有新礼盒，不再点击');
         return { ok: true, status: 'already-done', clicks: rt.clicks, completed: rt.completed };
       }
       if (state.kind !== 'active') {
@@ -1524,10 +1551,10 @@
         while (true) {
           checkStop();
           const cur = document.getElementById(id);
-          if (!cur) { warn('气球 ' + id + ' 在点击前消失，停手且不领奖'); return { ok: false, status: 'missing-target', clicks: rt.clicks, completed: rt.completed }; }
+          if (!cur) { warn('气球 ' + id + ' 在点击前消失，停手'); return { ok: false, status: 'missing-target', clicks: rt.clicks, completed: rt.completed }; }
           const h = hashOf(cur);
           if (h === BALLOONS.inflated) break;
-          if (!h.startsWith(BALLOONS.deflatedPrefix)) { warn('气球 ' + id + ' 变为非预期贴图 ' + h + '，停手且不领奖'); return { ok: false, status: 'unexpected', clicks: rt.clicks, completed: rt.completed }; }
+          if (!h.startsWith(BALLOONS.deflatedPrefix)) { warn('气球 ' + id + ' 变为非预期贴图 ' + h + '，停手'); return { ok: false, status: 'unexpected', clicks: rt.clicks, completed: rt.completed }; }
           if (attempts >= maxPer) { warn('气球 ' + id + ' 点满单只上限 ' + maxPer + ' 次仍未吹起，停手；已吹起 ' + state.inflated.length + '/11 只'); return { ok: false, status: 'max-clicks', clicks: rt.clicks, completed: rt.completed }; }
           if (document.body.classList.contains('loading') && !(await waitFor(() => !document.body.classList.contains('loading'), CFG.balloonSettle, 60))) {
             warn('气球 ' + id + ' 点击前页面持续 loading，停手不补点'); return { ok: false, status: 'loading-timeout', clicks: rt.clicks, completed: rt.completed };
@@ -1551,7 +1578,7 @@
             if (!idleAgain) { warn('气球 ' + id + ' 点击后 body.loading 超时未结束，停手且不补点'); return { ok: false, status: 'loading-timeout', clicks: rt.clicks, completed: rt.completed }; }
           }
           const now = document.getElementById(id);
-          if (!now) { warn('气球 ' + id + ' 点击后消失，状态异常，停手且不领奖'); return { ok: false, status: 'missing-target', clicks: rt.clicks, completed: rt.completed }; }
+          if (!now) { warn('气球 ' + id + ' 点击后消失，状态异常，停手'); return { ok: false, status: 'missing-target', clicks: rt.clicks, completed: rt.completed }; }
           const afterHash = hashOf(now);
           if (afterHash === BALLOONS.inflated) break;
           if (afterHash.startsWith(BALLOONS.deflatedPrefix)) {
@@ -1559,7 +1586,7 @@
             await sleep(80);
             continue;
           }
-          warn('气球 ' + id + ' 变为非预期贴图 ' + afterHash + '，停手且不领奖'); return { ok: false, status: 'unexpected', clicks: rt.clicks, completed: rt.completed };
+          warn('气球 ' + id + ' 变为非预期贴图 ' + afterHash + '，停手'); return { ok: false, status: 'unexpected', clicks: rt.clicks, completed: rt.completed };
         }
         const expectedDeflated = wasDeflated - 1, expectedInflated = wasInflated + 1, expectedFloaters = wasFloaters + 1;
         const progressed = await waitFor(() => {
@@ -1567,7 +1594,7 @@
           return q.deflated.length === expectedDeflated && q.inflated.length === expectedInflated && q.floaters.length === expectedFloaters;
         }, CFG.settle, 60);
         state = balloonScan();
-        if (!progressed) { warn('气球 ' + id + ' 变 A8199B7D 后数量未按预期更新（瘪 ' + state.deflated.length + ' / 升起 ' + state.inflated.length + ' / 浮动 ' + state.floaters.length + '），停手且不领奖'); return { ok: false, status: 'unexpected-progress', clicks: rt.clicks, completed: rt.completed }; }
+        if (!progressed) { warn('气球 ' + id + ' 变 A8199B7D 后数量未按预期更新（瘪 ' + state.deflated.length + ' / 升起 ' + state.inflated.length + ' / 浮动 ' + state.floaters.length + '），停手'); return { ok: false, status: 'unexpected-progress', clicks: rt.clicks, completed: rt.completed }; }
         rt.completed++;
         log('气球 ' + id + ' 已吹起（本只 ' + attempts + ' 次，共剩 ' + state.deflated.length + ' 只瘪气球）');
         if (!state.deflated.length) {
@@ -1575,60 +1602,14 @@
           state = balloonScan();
           break;
         }
-        if (state.kind !== 'active') { warn('气球进度状态异常（' + state.kind + '），停手且不领奖'); return { ok: false, status: state.kind, clicks: rt.clicks, completed: rt.completed }; }
+        if (state.kind !== 'active') { warn('气球进度状态异常（' + state.kind + '），停手'); return { ok: false, status: state.kind, clicks: rt.clicks, completed: rt.completed }; }
         await sleep(100);
       }
-      if (state.kind !== 'ready') { warn('11个气球已吹起，但完成标志不齐（' + state.kind + '），不自动领奖'); return { ok: false, status: state.kind, clicks: rt.clicks, completed: rt.completed }; }
+      if (state.kind !== 'ready') { warn('11个气球已吹起，但完成标志不齐（' + state.kind + '）'); return { ok: false, status: state.kind, clicks: rt.clicks, completed: rt.completed }; }
       rt.observedCompletion = true;
-      ok('完成形态已确认：11个A8199B7D、11个D650719A、唯一新礼盒、烛台和韦斯齐全；领奖门已打开');
+      ok('完成形态已确认：11个A8199B7D、11个D650719A、唯一新礼盒、烛台和韦斯齐全');
       return { ok: true, status: 'ready', clicks: rt.clicks, completed: rt.completed };
     } finally { rt.busy = false; }
-  }
-
-  // claimBalloons 只在本次页面亲见最后1个瘪气球变0且完成标志齐全后派发一次点击；旧礼盒和重载完成态绝不点。
-  async function claimBalloons() {
-    const rt = balloonRuntime;
-    if (rt.claimAttempted || rt.claimInFlight) { warn('今日礼盒已派发或正在确认中，不并发重复点击；到账以交易页为准'); return false; }
-    if (!rt.observedCompletion) { warn('本页未亲自确认最后一口气球完成且完成标志齐全，不能区分已领与未领，不自动领奖'); return false; }
-    if (rt.busy) { warn('气球流程正在运行，暂不领奖'); return false; }
-    checkStop();
-    rt.claimInFlight = true;
-    try {
-      if (document.body.classList.contains('loading') && !(await waitFor(() => !document.body.classList.contains('loading'), CFG.balloonSettle, 60))) {
-        warn('页面持续 loading，暂不领奖'); return false;
-      }
-      checkStop();
-      const s = balloonScan();
-      if (s.oldGifts.length) {
-        warn('页面仍有旧机器人礼盒 681C6A28，未刷新干净，不领奖；请先刷新卷轴，待旧礼盒消失后再试');
-        return false;
-      }
-      if (s.kind !== 'ready' || !s.gift || s.gifts.length !== 1 || s.candles.length !== 1 || s.wes.length !== 1) {
-        warn('未同时确认11个气球升起、唯一新礼盒、烛台和韦斯，不领奖');
-        return false;
-      }
-      const aim = await aimExact(s.gift);
-      if (!aim.ok) {
-        warn(aim.reason === 'blocked' ? '新礼盒位置被其它元素遮挡，未派发点击；请先处理遮挡后再试' : '新礼盒尺寸异常，未派发点击');
-        return false;
-      }
-      checkStop();
-      rt.claimAttempted = true;
-      rt.claimState = 'dispatching';
-      const sent = clickAt(aim.cx, aim.cy);
-      if (!sent) { rt.claimState = 'dispatch-failed'; warn('今日礼盒点击未派发；已锁定，不重试'); return false; }
-      rt.claimState = 'dispatched';
-      log('已派发唯一一次今日礼盒点击；到账去 Klei 交易页核对');
-      if (document.body.classList.contains('loading')) await waitFor(() => !document.body.classList.contains('loading'), CFG.balloonSettle, 60);
-      await waitFor(() => balloonScan().gifts.length === 0, 2500, 80);
-      const after = balloonScan();
-      if (after.gifts.length === 0) { rt.claimState = 'claimed'; ok('页面新礼盒已消失；请到 Klei 交易页核实奖励（未核验到账）'); return true; }
-      rt.claimState = 'unconfirmed';
-      warn('新礼盒已点击一次，未从本页确认结果；不重试，请到交易页核对');
-      return false;
-    } finally {
-      rt.claimInFlight = false;
-    }
   }
 
   // SPIDER 按实机点击顺序记录贴图和地图百分比，避免把昨天残留的气球当作今日目标。
@@ -1646,7 +1627,7 @@
     webber: ['6EF4E1FD', 86.3, 49.3],
     gift: ['DD097A5F', 47.6, 47.6],
   };
-  const spiderRuntime = { busy: false, observed: false, attempted: false };
+  const spiderRuntime = { busy: false, observed: false };
 
   // spiderPresent 同时支持卷轴文字与地图识别；未知提示键不猜测。
   function spiderPresent() {
@@ -1676,12 +1657,10 @@
     const valid = queen && group(SPIDER.queen[0]).length === 1 && nests.every(Boolean) &&
       countOf(SPIDER.nests) === nests.length && count <= SPIDER.kids.length &&
       SPIDER.kids.slice(0, count).every(find);
-    const gift = find(SPIDER.gift);
     const markers = [SPIDER.lit, SPIDER.webber, SPIDER.gift];
     let kind = 'unknown', target = null;
     if (valid && count === SPIDER.kids.length && markers.every(find) && countOf(markers) === 3 && !group(SPIDER.candle[0]).length) {
       kind = 'ready';
-      target = gift;
     } else if (valid && find(SPIDER.candle) && !countOf(markers)) {
       kind = count === SPIDER.kids.length ? 'queen' : 'nest';
       target = kind === 'queen' ? queen : nests[Math.floor(count / 3)];
@@ -1743,17 +1722,6 @@
     } finally { rt.busy = false; }
   }
 
-  // spiderClaim 本页亲见女王完成才允许点一次，结果不明也不重试。
-  async function spiderClaim() {
-    const rt = spiderRuntime;
-    if (!rt.observed || rt.busy || rt.attempted || !running || !spiderIdle()) return false;
-    const s = spiderScan();
-    if (s.kind !== 'ready') return false;
-    rt.attempted = true;
-    return spiderClick(s);
-  }
-
-
   // solveToday 按服务器给的 HintKey 找对应目标
   async function solveToday() {
     if (spiderPresent()) return spiderSolve();
@@ -1782,7 +1750,7 @@
     }
     if (!key) {
       const hit = HINTTEXT.find(x => hint.includes(x.match));
-      if (!hit) { warn('还没有提示标识，先 refreshHint()'); return; }
+      if (!hit) { warn('还没有提示标识，先 refreshHint()'); return false; }
       key = hit.key;
       warn('没抓到 HintKey，按提示文认成 ' + key);
     }
@@ -1801,76 +1769,11 @@
     if (MINING[key]) { log('今天是采矿任务：' + MINING[key].label); return mineAll(MINING[key]); }
     if (KNOCKS[key]) { log('今天是多敲任务：' + KNOCKS[key].label); return knockAll(KNOCKS[key]); }
     if (PAIRS[key]) { log('今天是两步任务：' + PAIRS[key].label); return deliverPair(PAIRS[key]); }
-    if (TREEGUARDS[key]) { log('今天是树人任务：' + TREEGUARDS[key].label); return tapTreeguards(TREEGUARDS[key]); }
+    if (TREEGUARDS[key]) { log('今天是树人任务：' + TREEGUARDS[key].label); return (await tapTreeguards(TREEGUARDS[key])) === 0; }
     const h = HANDLERS[key];
-    if (h) { log('已知目标：' + h.label + '（快通道）'); return clearAll(h.hash, h.label); }
-    log('今天的目标没预置（' + key + '），走全扫，不需要改代码');
-    return sweep();
-  }
-
-  // ---------------------------------------------------------------- 领奖
-  function giftBoxOnTable() {
-    const table = document.getElementById('table');
-    if (!table) return null;
-    const tr = table.getBoundingClientRect();
-    const fixed = ['table', 'candle', 'inkpot', 'quill', 'scroll', 'book'];
-    const list = pool();
-    // 礼盒由服务器在解谜后追加到动态元素末尾，倒序避免先命中桌上的 book 等旧物件
-    for (let i = list.length - 1; i >= 0; i--) {
-      const e = list[i];
-      if (fixed.includes(e.id) || getComputedStyle(e).display === 'none') continue;
-      const r = e.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) continue;
-      const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
-      if (cx > tr.x - 120 && cx < tr.right + 120 && cy > tr.y - 170 && cy < tr.bottom + 80) return e;
-    }
-    return null;
-  }
-
-  async function claimLegacy() {
-    const panel = document.getElementById('opengift');
-    if (panel && getComputedStyle(panel).display !== 'none') {
-      const tab = document.getElementById('gift-tab');
-      if (tab) { tab.click(); await sleep(800); }
-    }
-    const box = giftBoxOnTable();
-    if (!box) { log('桌上没找到礼物盒（今天可能已领，或还没解锁）'); return false; }
-    const sent = await clickElement(box);
-    if (!sent) { warn('今日礼物盒点击未派发：' + box.id); return false; }
-    log('已点今日礼物盒：' + box.id);
-    await waitReady();
-    await sleep(500);
-    return true;
-  }
-
-  // claimGoose 只在本次页面已确认完成、礼盒唯一且未派发过时点击一次；重新加载的完成态不领
-  async function claimGoose() {
-    if (gooseRuntime.claimAttempted) { warn('今日礼盒已派发过或正在派发，不再点击；到账以交易页为准'); return false; }
-    if (!gooseRuntime.observedCompletion) { warn('本页未亲自确认从换位到完成，无法区分已领与未领，不自动领奖'); return false; }
-    const state = gooseSurvey();
-    if (state.kind !== 'ready' || !state.gift) { warn('未同时确认伍迪、烛台和唯一新礼盒，不领奖'); return false; }
-    gooseRuntime.claimAttempted = true;
-    gooseRuntime.claimState = 'dispatching';
-    const sent = await clickElement(state.gift);
-    if (!sent) { gooseRuntime.claimState = 'dispatch-failed'; warn('今日礼盒点击未派发；已锁定，不重试'); return false; }
-    gooseRuntime.claimState = 'dispatched';
-    log('已派发唯一一次今日礼盒点击；到账去 Klei 交易页核对');
-    await waitFor(() => gooseSurvey().kind !== 'ready', 2500, 80);
-    const after = gooseSurvey();
-    if (after.kind === 'done-no-gift') { gooseRuntime.claimState = 'claimed'; ok('页面礼盒已消失；请到交易页核实奖励'); return true; }
-    gooseRuntime.claimState = 'unconfirmed';
-    warn('礼盒已点击一次，未从本页确认到账；不重试，请到交易页核对');
-    return false;
-  }
-
-  // claim 对今日走受限单次门，旧日期保持原有行为
-  async function claim() {
-    if (spiderPresent()) return spiderClaim();
-    if (balloonPresent()) return claimBalloons();
-    if (wxPresent()) return claimWx();
-    if (currentHintKey() === HATCHET_COPSE.hintKey || hatchetArtifactsPresent()) return claimHatchet();
-    if (currentHintKey() === GOOSE_SWAP.hintKey || gooseArtifactsPresent()) return claimGoose();
-    return claimLegacy();
+    if (h) { log('已知目标：' + h.label + '（快通道）'); return (await clearAll(h.hash, h.label)) === 0; }
+    log('未识别题目，逐个检查地图目标：' + key);
+    return (await sweep()).completed;
   }
 
   // ---------------------------------------------------------------- 自检 / 扫描
@@ -1949,7 +1852,6 @@
   const STAGES = [
     { name: '刷新当天提示（关卷轴再打开）', run: refreshHint },
     { name: '按提示清掉当天目标', run: solveToday },
-    { name: '领今日礼物（点礼物盒）', run: claim },
   ];
 
   const Controller = {
@@ -1997,15 +1899,15 @@
         while (running && this.currentStage < STAGES.length) {
           if (!await this.runStage(this.currentStage)) break;
           this.currentStage++;
-          await sleep(400);
+          if (this.currentStage < STAGES.length) await sleep(400);
         }
-        if (this.currentStage >= STAGES.length) ok('全流程结束，去 accounts.klei.com/account/transactions 看奖励是否到账');
+        if (this.currentStage >= STAGES.length) ok('解谜完成，脚本已停止');
       } finally { this.isRunning = false; }
     },
 
     jumpTo(n) {
       const idx = n - 1;
-      if (idx < 0 || idx >= STAGES.length) { warn('编号无效，可选 1-' + STAGES.length); return; }
+      if (!Number.isInteger(n) || idx < 0 || idx >= STAGES.length) { warn('编号无效，可选 1-' + STAGES.length); return; }
       this.currentStage = idx;
       log('已跳到第 ' + n + ' 步：' + STAGES[idx].name + '（输入 next() 执行）');
     },
@@ -2027,7 +1929,6 @@
   window.nextHint = nextHint;
   window.solveToday = solveToday;
   window.sweep = sweep;
-  window.claim = claim;
   window.crates = crates;
   window.berries = berries;
   window.treeguards = () => tapTreeguards(TREEGUARDS['treeguards-hint']);
@@ -2035,6 +1936,8 @@
   window.crowbugs = () => clearCrowBugs(CROWBUGS['crows-hint']);
   window.sandcastles = () => buildSandcastles(SANDCASTLES['sandcastles-hint']);
   window.deerclops = () => tapDeerclops(DEERCLOPS['deerclops-hint']);
+  window.dailyTraining = () => trainDaily(DAILY_TRAINING);
+  window.ffdailyTraining = DAILY_TRAINING;
   window.firesticks = () => igniteSticks(FIRESTICKS['firesticks-hint']);
   window.wxState = wxSurvey;
   window.wxAssemble = wxAssemble;
@@ -2042,15 +1945,13 @@
   window.gooseState = gooseSurvey;
   window.spiderState = spiderState;
   window.spiderSolve = spiderSolve;
-  window.spiderClaim = spiderClaim;
   window.balloonState = balloonSurvey;
   window.balloonSolve = solveBalloons;
-  window.balloonClaim = claimBalloons;
   window.ffhandlers = HANDLERS;
   window.ffcfg = CFG;
   window.fflastHint = () => lastHint;
 
   hookScroll();
-  log('26.12.29 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / mapDiff() / refreshHint() / solveToday() / claim()；今日新增 spiderState() / spiderSolve() / spiderClaim()');
+  log('26.12.29 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / mapDiff() / refreshHint() / solveToday()；今日新增 spiderState() / spiderSolve()');
   if (document.visibilityState !== 'visible') warn('当前标签页在后台，请切到前台再跑');
 })();
