@@ -12,7 +12,11 @@
 2. 按 `F12` 打开 **Console（控制台）**，复制 [finders-feast.js](./finders-feast.js) 全文，粘贴并回车。看到 `26.12.30 已加载` 即可运行。
 3. 输入 `auto()` 并回车，保持活动页在前台。脚本读完卷轴后自动解谜，完成后停止。需要提前停止时输入 `stop()`。
 
-只想手动解谜，直接查下表。想逐步执行，见[分步与命令](#分步与命令)。
+手动解谜可展开下方的每日攻略表。想逐步执行，见[分步与命令](#分步与命令)。
+
+**视频攻略推荐**　想跟着视频找目标，推荐 B 站 UP 主 [威尔逊s](https://space.bilibili.com/323956871) 的[《饥荒寻宝盛宴》合集](https://space.bilibili.com/323956871/channel/collectiondetail?sid=9704676)。例如[第 29 天「投喂沃比」](https://www.bilibili.com/video/BV1DV2zzfENW)，置顶评论里的一图流标出了沃比和 6 块怪物肉的位置。
+
+[寻宝盛宴 Skill](./.agents/skills/dst-finders-feast-puzzle/SKILL.md) 适用于配有 DSH 和内置浏览器的 Codex 环境。它让 DSH 查 B 站攻略，用内置浏览器解谜，再直接核对 Klei 交易记录，全程不点礼盒。
 
 ## 2026 年谜题与奖励
 
@@ -21,36 +25,7 @@
 **12 月 2 日至 30 日合计**　2,400 科雷点数 · 1,350 线轴 · 24 款皮肤
 
 <details>
-<summary>Show more · 查看全部 24 款皮肤</summary>
-
-| 日期 | 皮肤 |
-| --- | --- |
-| 12-02 | 糖果木甲（Gift-Wrapped Wood Armor） |
-| 12-03 | 圣诞大礼包（Yule Lug） |
-| 12-04 | 槲寄镖（Missiletoe） |
-| 12-05 | 节庆刷子（Festive Brush） |
-| 12-07 | 拐杖糖营火（Candy Cane Campfire） |
-| 12-08 | 礼尚往来制图桌（Gift-Mapping Station） |
-| 12-09 | 节庆绒毛猫帽（Festive Fluff Cat Cap） |
-| 12-10 | 姜饼留声机（Gingerbread Gramophone） |
-| 12-12 | 节日潘趣茶几（Holiday Punch Table） |
-| 12-13 | 节庆壁炉（Festive Fireplace） |
-| 12-14 | 薄荷金园艺锄（Pepperminted Garden Hoe） |
-| 12-15 | 薄荷金斧头（Pepperminted Axe） |
-| 12-17 | 薄荷金鹤嘴锄（Pepperminted Pickaxe） |
-| 12-18 | 薄荷金干草叉（Pepperminted Pitchfork） |
-| 12-19 | 薄荷金铲子（Pepperminted Shovel） |
-| 12-20 | 糖霜冰箱（Frosted Ice Box） |
-| 12-22 | 节庆小木牌（Festive Mini Sign） |
-| 12-23 | 巨型姜饼猪屋（Giant Gingerbread Pig House） |
-| 12-24 | 迷你树盆栽（Potted Mini Tree） |
-| 12-25 | 猛冲者鞍具（Dasher Saddle） |
-| 12-27 | 节庆王座鞍具（Holiday Throne Saddle） |
-| 12-28 | 拐杖糖火炬（Candy Cane Torch） |
-| 12-29 | 冬青果贝雷帽（Holly Berry Tammie） |
-| 12-30 | 节庆冷杉帽（Festive Fir Hat） |
-
-</details>
+<summary>Show more · 查看 29 天谜题、解法与奖励</summary>
 
 | 日期 | 谜题 | 谜题原文 | 实际操作 | 奖励 |
 | --- | --- | --- | --- | --- |
@@ -83,6 +58,8 @@
 | 12-28 | 吹起 11 个气球 | 我们个个泄了气，<br>都想好好透透气。<br>可别给我们充太满，<br>不然“砰”！千万留意！ | 逐个吹起 11 个气球。每点一下等画面更新，气球鼓起就停。 | 拐杖糖火炬（Candy Cane Torch） |
 | 12-29 | 蜘蛛女王 | 一切为了女王陛下！<br>井井有条好安排！<br>替她凑齐一打孩子，<br>再把她本尊点出来！ | 左下单独的巢点 3 次，上方三巢从左到右分别点 3、3、2 次，再点蜘蛛女王。 | 冬青果贝雷帽（Holly Berry Tammie） |
 | 12-30 | 投喂沃比 | 几份吓人的零嘴！<br>多喂她一些吧！<br>吃顿怪物大餐，<br>她就会长得好大！ | 先点南边钟楼旁的小沃比，再点 6 块怪物肉。按钟楼左侧、东南雪地边缘、高脚鸟下方、东北树林、西北姜饼屋前、温蒂篝火旁的顺序投喂，每次等沃比移动后再继续。 | 节庆冷杉帽（Festive Fir Hat） |
+
+</details>
 
 ## 分步与命令
 
