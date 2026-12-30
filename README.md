@@ -14,10 +14,6 @@
 
 手动解谜可展开下方的每日攻略表。想逐步执行，见[分步与命令](#分步与命令)。
 
-**视频攻略推荐**　想跟着视频找目标，推荐 B 站 UP 主 [威尔逊s](https://space.bilibili.com/323956871) 的[《饥荒寻宝盛宴》合集](https://space.bilibili.com/323956871/channel/collectiondetail?sid=9704676)。例如[第 29 天「投喂沃比」](https://www.bilibili.com/video/BV1DV2zzfENW)，置顶评论里的一图流标出了沃比和 6 块怪物肉的位置。
-
-[寻宝盛宴 Skill](./.agents/skills/dst-finders-feast-puzzle/SKILL.md) 适用于配有 DSH 和内置浏览器的 Codex 环境。它让 DSH 查 B 站攻略，用内置浏览器解谜，再直接核对 Klei 交易记录，全程不点礼盒。
-
 ## 2026 年谜题与奖励
 
 谜题原文取自[科雷官方简体中文卷轴](https://github.com/kleientertainment/FindersFeastLocale/blob/main/zh-CN/strings.po)。解谜完成后奖励自动到账，左上角的礼盒仅作提示。到账情况可在 [Klei 交易记录](https://accounts.klei.com/account/transactions) 中查看。
