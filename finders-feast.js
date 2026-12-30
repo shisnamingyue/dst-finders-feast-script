@@ -294,7 +294,7 @@
     const panel = document.getElementById('opengift');
     if (panel && panel.getBoundingClientRect().width > 0 && getComputedStyle(panel).visibility !== 'hidden') return true;
     const table = document.getElementById('table')?.getBoundingClientRect();
-    const gifts = [GOOSE_SWAP.ready.gift.hash, HATCHET_COPSE.gift, BALLOONS.oldGift, BALLOONS.gift.hash, SPIDER.gift[0]];
+    const gifts = [GOOSE_SWAP.ready.gift.hash, HATCHET_COPSE.gift, BALLOONS.oldGift, BALLOONS.gift.hash, SPIDER.gift[0], WOBY.gift];
     return pool().some(el => {
       if (RESERVED.includes(el.id)) return false;
       if (gifts.includes(hashOf(el))) return true;
@@ -1722,8 +1722,108 @@
     } finally { rt.busy = false; }
   }
 
+  // WOBY 使用12月30日实测的地图百分比，顺序与投喂记录一致。
+  const WOBY = {
+    dog: '15480BA5', gift: 'B841BC02',
+    food: [
+      ['A9CE6348', 41.9, 86.6], ['AD04C3A6', 76, 80],
+      ['AD04C3A6', 67.3, 55.9], ['AD04C3A6', 80.4, 26],
+      ['AD04C3A6', 7, 29], ['A9CE6348', 18, 37],
+    ],
+  };
+  let wobyBusy = false;
+
+  // wobyScan 沃比吃完后相对肉块的贴图左上角偏移为(+24,-12)像素。
+  function wobyScan() {
+    const dogs = [], gifts = [], food = [];
+    const at = (el, x, y) => {
+      const b = pctBox(el);
+      return b && Math.abs(b.left * 100 - x) < 0.01 && Math.abs(b.top * 100 - y) < 0.01;
+    };
+    let invalid = false;
+    for (const el of balloonEls()) {
+      const h = hashOf(el);
+      if (h === WOBY.dog) dogs.push(el);
+      else if (h === WOBY.gift) gifts.push(el);
+      else if (WOBY.food.some(([hash]) => hash === h)) {
+        const i = WOBY.food.findIndex(([hash, x, y]) => h === hash && at(el, x, y));
+        if (i < 0 || food[i]) invalid = true;
+        else food[i] = el;
+      }
+    }
+    const remaining = food.filter(Boolean).length;
+    const count = WOBY.food.length - remaining;
+    const dog = dogs[0];
+    const ready = !remaining && gifts.length === 1 && at(gifts[0], 47.6, 47.6);
+    let kind = 'unknown';
+    if (!invalid && ready) kind = 'ready';
+    else if (!invalid && !gifts.length && remaining && dogs.length === 1 &&
+      WOBY.food.every((_, i) => !!food[i] === (i >= count))) {
+      const [, x, y] = WOBY.food[count - 1] || [];
+      if (count ? at(dog, x + 0.6, y - 0.3) : at(dog, 48, 85.4)) kind = 'active';
+    }
+    return { kind, remaining, dog, target: food[count], present: !!(dogs.length || gifts.length || remaining >= 2) };
+  }
+
+  function wobyState() {
+    const { kind, remaining } = wobyScan();
+    return { kind, remaining, busy: wobyBusy };
+  }
+
+  // wobyClick 滚动后重查位置、遮挡及剩余数量，禁止补点。
+  async function wobyClick(state, key) {
+    const el = state[key];
+    return clickElement(el, 0.5, 0.5, () => {
+      const now = wobyScan();
+      if (!running || !spiderIdle() || now.kind !== 'active' ||
+          now.remaining !== state.remaining || now[key] !== el) return true;
+      const r = el.getBoundingClientRect();
+      const top = document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2)[0];
+      return top !== el && !isMapPanel(top);
+    });
+  }
+
+  // wobySolve 点沃比只需一次，肉块逐个消失且沃比到位后才继续。
+  async function wobySolve() {
+    if (wobyBusy || !running) return false;
+    wobyBusy = true;
+    try {
+      await closeScroll();
+      if (!await waitFor(spiderIdle, 15000)) return false;
+      let state = wobyScan();
+      if (state.kind !== 'active') return false;
+      if (state.remaining === WOBY.food.length) {
+        if (!await wobyClick(state, 'dog')) return false;
+        await waitReady(1200, 15000);
+        if (!running || !spiderIdle()) return false;
+        state = wobyScan();
+        if (state.kind !== 'active' || state.remaining !== WOBY.food.length) return false;
+      }
+      while (state.remaining) {
+        if (!await wobyClick(state, 'target')) return false;
+        const expected = state.remaining - 1;
+        const changed = await waitFor(() => {
+          if (!running) return true;
+          if (!spiderIdle()) return false;
+          const next = wobyScan();
+          return next.remaining !== state.remaining || next.kind !== 'active';
+        }, 20000, 100);
+        if (!changed || !running) return false;
+        if (!expected) {
+          await waitFor(() => !running || (spiderIdle() && wobyScan().kind === 'ready'), 5000, 100);
+        }
+        state = wobyScan();
+        if (!running || !spiderIdle() || state.remaining !== expected ||
+            state.kind !== (expected ? 'active' : 'ready')) return false;
+        log('沃比还剩' + expected + '块怪物肉');
+      }
+      return true;
+    } finally { wobyBusy = false; }
+  }
+
   // solveToday 按服务器给的 HintKey 找对应目标
   async function solveToday() {
+    if (wobyBusy || hintLines().includes('怪物大餐') || wobyScan().present) return wobySolve();
     if (spiderPresent()) return spiderSolve();
     if (balloonPresent()) {
       log('今天是气球任务：' + BALLOONS.label);
@@ -1943,6 +2043,8 @@
   window.wxAssemble = wxAssemble;
   window.gooseSwap = gooseSwap;
   window.gooseState = gooseSurvey;
+  window.wobyState = wobyState;
+  window.wobySolve = wobySolve;
   window.spiderState = spiderState;
   window.spiderSolve = spiderSolve;
   window.balloonState = balloonSurvey;
@@ -1952,6 +2054,6 @@
   window.fflastHint = () => lastHint;
 
   hookScroll();
-  log('26.12.29 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / mapDiff() / refreshHint() / solveToday()；今日新增 spiderState() / spiderSolve()');
+  log('26.12.30 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / mapDiff() / refreshHint() / solveToday()；今日新增 wobyState() / wobySolve()');
   if (document.visibilityState !== 'visible') warn('当前标签页在后台，请切到前台再跑');
 })();
