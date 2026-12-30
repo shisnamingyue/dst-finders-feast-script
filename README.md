@@ -6,50 +6,24 @@
 
 ## 快速开始
 
-**浏览器控制台运行**
-
-1. 用桌面浏览器登录 Klei，打开活动地图。如果已加载旧版脚本，先刷新页面。
-2. 按 `F12` 打开 **Console（控制台）**，复制 [finders-feast.js](./finders-feast.js) 全文，粘贴并回车。看到 `26.12.30 已加载` 即可运行。
-3. 保持活动页在前台，选择一种运行方式。
-   - **自动运行**　输入 `auto()` 并回车，脚本会读取卷轴并解谜。
-   - **分步运行**　先输入 `await refreshHint()` 查看当天卷轴，确认题目后再输入 `await solveToday()` 解谜。
-
-解谜完成后脚本自动停止，不会点击左上角的提示或桌上的礼盒。需要提前停止时，输入 `stop()`。
+1. 打开[活动地图](https://findersfeast.klei.com/)，登录 Klei。
+2. 按 `F12` 切到控制台，粘贴[脚本全文](./finders-feast.js)并回车。
+3. 输入 `auto()` 并回车，保持活动页在前台，等脚本自动停止。
 
 <details>
-<summary>常用命令</summary>
+<summary>命令</summary>
 
-| 操作 | 命令 | 说明 |
-| --- | --- | --- |
-| 查看步骤 | `list()` | 显示步骤编号和名称 |
-| 执行一步 | `next()` | 执行当前步骤，成功后移到下一步 |
-| 指定步骤 | `jumpTo(n)` | `jumpTo(1)` 选读卷轴，`jumpTo(2)` 选解谜，再用 `next()` 执行 |
-| 继续运行 | `auto()` | 从当前步骤运行到解谜完成 |
-| 停止运行 | `stop()` | 中止后续操作 |
-
-</details>
-
-<details>
-<summary>查看卷轴与排查问题</summary>
+**分步运行**　先用 `await refreshHint()` 查看卷轴，再用 `await solveToday()` 解谜。
 
 | 命令 | 用途 |
 | --- | --- |
-| `check()` | 检查脚本运行环境 |
-| `refreshHint()` | 重新打开卷轴，读取当前谜题 |
-| `nextHint()` | 翻到下一条提示 |
-| `closeScroll()` | 关闭卷轴 |
-| `scan()` | 按类别查看地图物件 |
-| `mapDiff(true)` | 记录当前地图，作为比较起点 |
-| `mapDiff()` | 查看物件贴图、位置和数量的变化 |
+| `auto()` / `stop()` | 开始或继续 / 停止 |
+| `list()` / `next()` | 查看步骤 / 执行当前步骤 |
+| `jumpTo(n)` | 选第 1 步读卷轴或第 2 步解谜，再用 `next()` 执行 |
 
-排查新题时，先运行 `mapDiff(true)`，手动点一次目标，等画面更新后再运行 `mapDiff()`。正数表示新增，负数表示减少。
+**按谜题调用**
 
-</details>
-
-<details>
-<summary>按谜题调用命令</summary>
-
-通常只需运行 `solveToday()`。按题目单独执行前，先核对当天卷轴。
+单独执行前，请先核对当天卷轴。
 
 | 谜题 | 查看进度 | 执行解谜 |
 | --- | --- | --- |
@@ -70,9 +44,38 @@
 
 </details>
 
+<details>
+<summary>问题</summary>
+
+**刷新页面后命令失效怎么办？**
+
+刷新后需重新粘贴脚本。更换旧版脚本时也要先刷新。运行 `refreshHint()` 确认当前谜题。换题时间以卷轴为准。
+
+**礼盒还在，怎么确认奖励已经到账？**
+
+查看 [Klei 交易记录](https://accounts.klei.com/account/transactions) 中的物品解锁或点数、线轴变动。记录按 UTC 日期显示。
+
+**如何查看卷轴和排查地图变化？**
+
+| 命令 | 用途 |
+| --- | --- |
+| `check()` | 检查脚本运行环境 |
+| `refreshHint()` | 重新打开卷轴，读取当前谜题 |
+| `nextHint()` | 翻到下一条提示 |
+| `closeScroll()` | 关闭卷轴 |
+| `scan()` | 按类别查看地图物件 |
+| `mapDiff(true)` | 记录当前地图，作为比较起点 |
+| `mapDiff()` | 查看物件贴图、位置和数量的变化 |
+
+排查新题时，先运行 `mapDiff(true)`，手动点一次目标，等画面更新后再运行 `mapDiff()`。正数表示新增，负数表示减少。
+
+</details>
+
+[《饥荒寻宝盛宴》攻略合集](https://space.bilibili.com/323956871/channel/collectiondetail?sid=9704676)
+
 ## 2026 年谜题与奖励
 
-谜题原文取自[科雷官方简体中文卷轴](https://github.com/kleientertainment/FindersFeastLocale/blob/main/zh-CN/strings.po)。解谜完成后奖励自动到账，左上角的礼盒仅作提示。到账情况可在 [Klei 交易记录](https://accounts.klei.com/account/transactions) 中查看。
+谜题原文取自[科雷官方简体中文卷轴](https://github.com/kleientertainment/FindersFeastLocale/blob/main/zh-CN/strings.po)。奖励自动到账，无需点击礼盒。
 
 **12 月 2 日至 30 日合计**　2,400 科雷点数 · 1,350 线轴 · 24 款皮肤
 
@@ -112,16 +115,6 @@
 | 12-30 | 投喂沃比 | 几份吓人的零嘴！<br>多喂她一些吧！<br>吃顿怪物大餐，<br>她就会长得好大！ | 先点南边钟楼旁的小沃比，再点 6 块怪物肉。按钟楼左侧、东南雪地边缘、高脚鸟下方、东北树林、西北姜饼屋前、温蒂篝火旁的顺序投喂，每次等沃比移动后再继续。 | 节庆冷杉帽（Festive Fir Hat） |
 
 </details>
-
-## 常见问题
-
-**刷新页面后命令失效怎么办？**
-
-重新粘贴脚本，运行 `refreshHint()` 确认当前谜题。换题时间以卷轴为准。
-
-**礼盒还在，怎么确认奖励已经到账？**
-
-查看 [Klei 交易记录](https://accounts.klei.com/account/transactions) 中的物品解锁或点数、线轴变动。记录按 UTC 日期显示。
 
 ## 许可
 
