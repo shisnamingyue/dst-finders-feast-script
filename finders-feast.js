@@ -294,7 +294,7 @@
     const panel = document.getElementById('opengift');
     if (panel && panel.getBoundingClientRect().width > 0 && getComputedStyle(panel).visibility !== 'hidden') return true;
     const table = document.getElementById('table')?.getBoundingClientRect();
-    const gifts = [GOOSE_SWAP.ready.gift.hash, HATCHET_COPSE.gift, BALLOONS.oldGift, BALLOONS.gift.hash, SPIDER.gift[0], WOBY.gift];
+    const gifts = [GOOSE_SWAP.ready.gift.hash, HATCHET_COPSE.gift, BALLOONS.oldGift, BALLOONS.gift.hash, SPIDER.gift[0], WOBY.gift, WANDA.gift];
     return pool().some(el => {
       if (RESERVED.includes(el.id)) return false;
       if (gifts.includes(hashOf(el))) return true;
@@ -1821,8 +1821,73 @@
     } finally { wobyBusy = false; }
   }
 
+  const WANDA = {
+    tool: 'D0748585', watch: 'EBA6F4CF', gift: 'B84FACAF',
+    slots: [[3692,2508], [3200,3680], [3776,956], [404,3216], [1664,1228]]
+  };
+  let wandaBusy = false;
+
+  // wandaScan 工具包跟随进度移动，怀表按4000像素原图坐标识别。
+  function wandaScan() {
+    const tools = [], watches = new Map();
+    let invalid = false;
+    for (const el of balloonEls()) {
+      const h = hashOf(el);
+      if (h === WANDA.gift) return { kind: 'ready', present: true };
+      if (h === WANDA.tool) tools.push(el);
+      if (h !== WANDA.watch) continue;
+      const b = pctBox(el);
+      const i = WANDA.slots.findIndex(([x,y]) => b &&
+        Math.abs(b.left * 4000 - x) < 0.5 && Math.abs(b.top * 4000 - y) < 0.5);
+      if (i < 0 || watches.has(i)) invalid = true;
+      watches.set(i, el);
+    }
+    const remaining = watches.size;
+    const target = tools[0] || watches.get(Math.min(...watches.keys()));
+    const kind = !invalid && tools.length <= 1 && remaining ? 'active' : 'unknown';
+    return { kind, remaining, target, tool: !!tools.length, present: !!(remaining || tools.length) };
+  }
+
+  function wandaState() {
+    const { kind, remaining, tool } = wandaScan();
+    return { kind, remaining, tool, busy: wandaBusy };
+  }
+
+  // wandaSolve 每轮先取工具再修表，礼盒可能在第五只表之前出现。
+  async function wandaSolve() {
+    if (wandaBusy || !running) return false;
+    wandaBusy = true;
+    try {
+      await closeScroll();
+      if (!await waitFor(spiderIdle, 15000)) return false;
+      let state = wandaScan();
+      for (let step = 0; step < 10 && state.kind === 'active'; step++) {
+        const el = state.target;
+        if (!await clickElement(el, 0.5, 0.5, () => {
+          const now = wandaScan();
+          if (!running || !spiderIdle() || now.kind !== 'active' ||
+              now.target !== el || now.remaining !== state.remaining) return true;
+          const r = el.getBoundingClientRect();
+          const top = document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2)[0];
+          return top !== el && !isMapPanel(top);
+        })) return false;
+        const changed = await waitFor(() => {
+          if (!running) return true;
+          if (!spiderIdle()) return false;
+          const next = wandaScan();
+          return next.kind === 'ready' || (next.kind === 'active' &&
+            next.tool !== state.tool && next.remaining === state.remaining - (state.tool ? 0 : 1));
+        }, 20000, 100);
+        if (!changed || !running || !spiderIdle()) return false;
+        state = wandaScan();
+      }
+      return state.kind === 'ready';
+    } finally { wandaBusy = false; }
+  }
+
   // solveToday 按服务器给的 HintKey 找对应目标
   async function solveToday() {
+    if (wandaBusy || hintLines().includes('肚里齿轮') || wandaScan().present) return wandaSolve();
     if (wobyBusy || hintLines().includes('怪物大餐') || wobyScan().present) return wobySolve();
     if (spiderPresent()) return spiderSolve();
     if (balloonPresent()) {
@@ -2043,6 +2108,8 @@
   window.wxAssemble = wxAssemble;
   window.gooseSwap = gooseSwap;
   window.gooseState = gooseSurvey;
+  window.wandaState = wandaState;
+  window.wandaSolve = wandaSolve;
   window.wobyState = wobyState;
   window.wobySolve = wobySolve;
   window.spiderState = spiderState;
@@ -2054,6 +2121,6 @@
   window.fflastHint = () => lastHint;
 
   hookScroll();
-  log('26.12.30 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / mapDiff() / refreshHint() / solveToday()；今日新增 wobyState() / wobySolve()');
+  log('26.12.31 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / mapDiff() / refreshHint() / solveToday()；今日新增 wandaState() / wandaSolve()');
   if (document.visibilityState !== 'visible') warn('当前标签页在后台，请切到前台再跑');
 })();
