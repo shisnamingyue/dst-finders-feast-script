@@ -4,7 +4,7 @@
 // ------------------------------------------------------------
 // 用法
 //   1. 登录 Klei 账号，打开活动页
-//   2. 按 F12（或 Ctrl+Shift+I）打开开发者工具，切到 Console / 控制台
+//   2. 在活动页按 Ctrl+Shift+K（Firefox）或 Ctrl+Shift+J（Chrome、Edge）打开网页控制台
 //   3. 全选本文件内容复制，粘进控制台，回车加载
 //   4. 输入 auto() 回车，等日志停在「解谜完成」
 //
@@ -99,8 +99,9 @@
     return true;
   }
 
+  // clickElement 强制即时定位，避免平滑滚动未结束时按旧坐标点击。
   async function clickElement(el, fx = 0.5, fy = 0.5, shouldStop = null) {
-    el.scrollIntoView({ block: 'center', inline: 'center' });
+    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
     await sleep(120);
     if (shouldStop && shouldStop()) return false;
     const r = el.getBoundingClientRect();
@@ -230,7 +231,7 @@
 
   // 边缘物件有一截在视口外，取矩形与视口的可见交集中心，避开被裁掉的部位
   async function clickVisiblePart(el) {
-    el.scrollIntoView({ block: 'center', inline: 'center' });
+    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
     await sleep(160);
     const r = el.getBoundingClientRect();
     const pad = 8;
@@ -663,7 +664,7 @@
       const house = byHash(cfg.houses[0])[0]
         || pool().find(e => cfg.houses.includes(hashOf(e)));
       if (!house) break;
-      house.scrollIntoView({ block: 'center', inline: 'center' });
+      house.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       await sleep(300);
       const r = house.getBoundingClientRect();
       const start = hashOf(house);
@@ -701,7 +702,7 @@
       const items = byHash(cfg.pick);
       if (!items.length || !byHash(cfg.place).length) break;
       const item = items[0];
-      item.scrollIntoView({ block: 'center', inline: 'center' });
+      item.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       await sleep(250);
       const ir = item.getBoundingClientRect();
       const ix = ir.x + ir.width / 2, iy = ir.y + ir.height / 2;
@@ -714,7 +715,7 @@
         return Math.hypot(r.x + r.width / 2 - ix, r.y + r.height / 2 - iy) > 250;
       }) || byHash(cfg.place)[0];
       if (!slot) break;
-      slot.scrollIntoView({ block: 'center', inline: 'center' });
+      slot.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       await sleep(250);
       const sr = slot.getBoundingClientRect();
       await clickAt(sr.x + sr.width / 2, sr.y + sr.height / 2);
@@ -990,7 +991,7 @@
       const root = document.scrollingElement || document.documentElement;
       const maxX = Math.max(0, root.scrollWidth - root.clientWidth);
       const maxY = Math.max(0, root.scrollHeight - root.clientHeight);
-      window.scrollTo(Math.round(maxX * t.sx), Math.round(maxY * t.sy));
+      window.scrollTo({ left: Math.round(maxX * t.sx), top: Math.round(maxY * t.sy), behavior: 'instant' });
       await sleep(260);
       const px = Math.round(innerWidth * t.fx), py = Math.round(innerHeight * t.fy);
       if (px <= 0 || py <= 0 || px >= innerWidth || py >= innerHeight) {

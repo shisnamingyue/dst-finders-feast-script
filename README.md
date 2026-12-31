@@ -7,7 +7,7 @@
 ## 快速开始
 
 1. 打开[活动地图](https://findersfeast.klei.com/)，登录 Klei。
-2. 按 `F12` 切到控制台，粘贴[脚本全文](./finders-feast.js)并回车。
+2. 在活动页打开网页控制台（Windows 下 Edge、Chrome 按 `Ctrl+Shift+J`，Firefox 按 `Ctrl+Shift+K`），粘贴[脚本全文](./finders-feast.js)并回车。
 3. 看到 `26.12.31 已加载` 后，输入 `auto()` 并回车，保持活动页在前台，等脚本自动停止。
 
 <details>
@@ -47,6 +47,10 @@
 
 <details>
 <summary>问题</summary>
+
+**粘贴后没有看到加载提示怎么办？**
+
+确认当前标签页是活动地图，复制的是完整 JS 源码。若浏览器拦截粘贴，请先核对脚本来源和内容，再按控制台提示操作。地图加载后输入 check()，确认 panel 为 	rue 且 	otal 大于 0，再运行 uto()。
 
 **刷新页面后命令失效怎么办？**
 
