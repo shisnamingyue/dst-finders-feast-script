@@ -1886,8 +1886,66 @@
     } finally { wandaBusy = false; }
   }
 
+  // FINALE 记录1月1日实测的九人路线及4000像素地图中心坐标。
+  const FINALE = [
+    ['C4917051', 774, 1376, '温蒂'], ['20C6586C', 2680, 1256, '沃尔夫冈'],
+    ['4B028F0F', 2487, 1303, '沃尔特'], ['0D41C80C', 2228, 2383, '韦斯'],
+    ['7D2A2130', 2146, 2441, '伍迪'], ['6EF4E1FD', 3509, 2031, '韦伯'],
+    ['57D1977B', 3576, 1967, 'WX-78'], ['484A16D0', 3079, 3442, '旺达'],
+    ['092A5404', 3258, 3388, '薇洛'],
+  ];
+  let finaleBusy = false;
+
+  // finaleScan 角色受访后仍在原地，只以桌上的当日礼盒确认完成。
+  function finaleScan() {
+    const elements = balloonEls();
+    function at(hash, x, y) {
+      const matches = elements.filter(el => hashOf(el) === hash);
+      if (matches.length !== 1) return null;
+      const box = pctBox(matches[0]);
+      return box && Math.abs((box.left + box.right) * 2000 - x) < 2 &&
+        Math.abs((box.top + box.bottom) * 2000 - y) < 2 ? matches[0] : null;
+    }
+    if (at('F4E6F01B', 1945, 1957)) return { kind: 'ready' };
+    const targets = FINALE.map(([h, x, y]) => at(h, x, y));
+    const hint = currentHintKey() === 'wilson-hint' || hintLines().includes('挨个去串个门');
+    return { kind: targets.every(Boolean) && hint ? 'active' : 'unknown', targets, hint };
+  }
+
+  // finaleState 返回可定位人数，页面没有逐人拜访计数。
+  function finaleState() {
+    const { kind, targets } = finaleScan();
+    return { kind, located: targets?.filter(Boolean).length, busy: finaleBusy };
+  }
+
+  // finaleSolve 每人只点一次，未收到加载反馈或礼盒时停止。
+  async function finaleSolve() {
+    if (!running || finaleBusy) return false;
+    finaleBusy = true;
+    try {
+      const initial = finaleScan();
+      if (initial.kind !== 'active') return initial.kind === 'ready';
+      await closeScroll();
+      if (!await waitFor(spiderIdle, 15000)) return false;
+      for (const [i, [, , , name]] of FINALE.entries()) {
+        const state = finaleScan();
+        if (state.kind === 'ready') return true;
+        const el = state.targets[i];
+        if (!running || !el || !spiderIdle()) return false;
+        const blocked = () => !running || !spiderIdle() || finaleScan().targets?.[i] !== el;
+        if (!await clickElement(el, 0.5, 0.5, blocked)) return false;
+        log('拜访 ' + name);
+        if (!await waitFor(() => !running || !spiderIdle() || finaleScan().kind === 'ready', 2000, 40)) return false;
+        if (!await waitFor(() => !running || spiderIdle(), 15000) || !running) return false;
+      }
+      return await waitFor(() => finaleScan().kind === 'ready', 5000);
+    } finally { finaleBusy = false; }
+  }
+
   // solveToday 按服务器给的 HintKey 找对应目标
   async function solveToday() {
+    const finale = finaleScan();
+    if (finaleBusy || finale.hint || finale.kind === 'ready') return finaleSolve();
     if (wandaBusy || hintLines().includes('肚里齿轮') || wandaScan().present) return wandaSolve();
     if (wobyBusy || hintLines().includes('怪物大餐') || wobyScan().present) return wobySolve();
     if (spiderPresent()) return spiderSolve();
@@ -2109,6 +2167,8 @@
   window.wxAssemble = wxAssemble;
   window.gooseSwap = gooseSwap;
   window.gooseState = gooseSurvey;
+  window.finaleState = finaleState;
+  window.finaleSolve = finaleSolve;
   window.wandaState = wandaState;
   window.wandaSolve = wandaSolve;
   window.wobyState = wobyState;
@@ -2122,6 +2182,6 @@
   window.fflastHint = () => lastHint;
 
   hookScroll();
-  log('26.12.31 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / mapDiff() / refreshHint() / solveToday()；今日新增 wandaState() / wandaSolve()');
+  log('27.01.01 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / mapDiff() / refreshHint() / solveToday()；31天最终版 finaleState() / finaleSolve()');
   if (document.visibilityState !== 'visible') warn('当前标签页在后台，请切到前台再跑');
 })();
