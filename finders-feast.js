@@ -61,6 +61,18 @@
 
   // 站点有时不回 HintKey（第 14 天就是这样），只能靠提示文首句认目标
   const HINTTEXT = [
+    { match: '碎木片', key: 'beachcrates-hint' },
+    { match: '圆溜溜的小球球', key: 'pickableberries-hint' },
+    { match: '妈妈在高处', key: 'tallbirdeggs-hint' },
+    { match: '长耳朵的小毛贼', key: 'rabbitholes-hint' },
+    { match: '甜甜蜜蜜小屋子', key: 'gingerbread-hint' },
+    { match: '闪闪发光的石头', key: 'goldveins-hint' },
+    { match: '横躺在地', key: 'spiderlogs-hint' },
+    { match: '弹药远远不够', key: 'snowballs-hint' },
+    { match: '木板房', key: 'pighouses-hint' },
+    { match: '每个大蜂窝', key: 'beehives-hint' },
+    { match: '齐齐站直身', key: 'standingmerms-hint' },
+    { match: '满身鹿角', key: 'deerclops-hint' },
     { match: '我们肚子有点饿', key: 'crows-hint' },
     { match: '工具快快收集齐', key: 'sandcastles-hint' },
     { match: '那些泡泡', key: 'marshmerms-hint' },
@@ -167,8 +179,12 @@
     await closeScroll();
     const sc = document.getElementById('scroll');
     if (!sc) { warn('找不到纸卷 #scroll，页面可能没加载完'); return ''; }
+    lastHint = null;
     await clickElement(sc);
-    await waitFor(() => (document.getElementById('openscroll') || {}).dataset?.visible === 'true' && hintLines().length > 0, 4000);
+    await waitReady(500, 6000);
+    if (document.body.classList.contains('loading')) return false;
+    if (!await waitFor(() => document.getElementById('openscroll')?.dataset?.visible === 'true' && hintLines().length > 0, 4000)) return false;
+    await sleep(500);
     const key = currentHintKey();
     log('当天提示' + (key ? '（' + key + '）' : '') + '：' + hintLines());
     if (!key) warn('没抓到 HintKey，只能按文字判断');
@@ -250,16 +266,15 @@
     let cleared = 0;
     for (const el of initial) {
       checkStop();
-      const id = el.id, start = hashOf(el);
-      const n = await hitUntilChanged(el, clickVisiblePart);
-      if (n > 0) {
-        cleared++;
-        log(cfg.label + ' 已处理 ' + cleared + ' 棵（' + n + ' 下）');
-      } else {
-        warn(cfg.label + ' ' + id + ' 点 ' + CFG.maxClicks + ' 下未变化，跳过（原贴图 ' + start + '）');
-      }
+      if (sweepFinished()) return 0;
+      if (!await clickVisiblePart(el)) return initial.length - cleared;
+      await waitReady(500, 6000);
+      if (document.body.classList.contains('loading')) return initial.length - cleared;
+      cleared++;
+      log(cfg.label + ' 已拜访 ' + cleared + ' 棵');
       await sleep(120);
     }
+    if (sweepFinished()) return 0;
     const left = pool().filter(isTarget).length;
     if (left) warn(cfg.label + ' 还剩 ' + left + ' 棵待处理');
     else ok(cfg.label + ' 全部处理（' + cleared + ' 棵）');
@@ -594,6 +609,8 @@
         checkStop();
         const id = e.id;
         for (let k = 0; k < cfg.knocks; k++) {
+          checkStop();
+          if (sweepFinished()) return true;
           const cur = document.getElementById(id);
           if (!cur) break;
           await clickElement(cur);
@@ -617,6 +634,12 @@
   async function mineAll(cfg) {
     await closeScroll();
     let broken = 0, repicked = 0;
+    const tools = byHash(cfg.tool);
+    if (tools.length > 1) return false;
+    if (tools.length && cfg.rocks.some(h => byHash(h).length)) {
+      checkStop();
+      if (!await clickElement(tools[0]) || !await waitFor(() => !byHash(cfg.tool).length, 6000)) return false;
+    }
     for (let guard = 0; guard < 80; guard++) {
       checkStop();
       const rocks = pool().filter(e => cfg.rocks.includes(hashOf(e)));
@@ -624,10 +647,11 @@
       const rock = rocks[0];
       const id = rock.id;
       let moved = false;
-      for (let k = 0; k < 14; k++) {
+      for (let k = 0; k < 24; k++) {
         checkStop();
         const cur = document.getElementById(id);
         if (!cur) { moved = true; break; }
+        if (byHash(cfg.tool).length) break;
         const before = hashOf(cur);
         await clickElement(cur);
         await waitReady(300, 1400);
@@ -642,7 +666,7 @@
     }
     const left = pool().filter(e => cfg.rocks.includes(hashOf(e))).length;
     if (left) warn(cfg.label + ' 还剩 ' + left + ' 个'); else ok(cfg.label + ' 全部采完（' + broken + ' 个）');
-    return broken;
+    return left ? false : broken;
   }
 
   // 多敲任务：同一物件连点 N 下才生效（第 6 天：姜饼屋的门敲三下才开）
@@ -861,7 +885,7 @@
   const SANDCASTLES = {
     'sandcastles-hint': {
       holes: ['D4339709', '91B211EF'],
-      built: ['F8E73FDF', '5AF75677'],
+      built: ['F8E73FDF', '5AF75677', 'A3A8BEEF'],
       spots: {
         D4339709: { fx: 61.5 / 134, fy: 39.5 / 72 },
         '91B211EF': { fx: 72.4 / 134, fy: 45.1 / 72 },
@@ -891,6 +915,14 @@
       return false;
     }
     log(cfg.label + '：待处理 ' + start.holes.length + ' 个，已完成 ' + start.built.length + ' 个');
+    const buckets = byHash('0C32E5CF');
+    if (buckets.length > 1) return false;
+    if (buckets.length) {
+      checkStop();
+      if (!await clickElement(buckets[0])) return false;
+      await waitReady(500, 6000);
+      if (document.body.classList.contains('loading')) return false;
+    }
     for (const item of start.holes) {
       checkStop();
       const id = item.id;
@@ -1560,7 +1592,7 @@
           if (document.body.classList.contains('loading') && !(await waitFor(() => !document.body.classList.contains('loading'), CFG.balloonSettle, 60))) {
             warn('气球 ' + id + ' 点击前页面持续 loading，停手不补点'); return { ok: false, status: 'loading-timeout', clicks: rt.clicks, completed: rt.completed };
           }
-          const sent = await clickElement(cur);
+          const sent = attempts >= 6 ? await clickElement(cur, 0.45, 0.87) : await clickElement(cur);
           attempts++; rt.clicks++;
           if (!sent) { warn('气球 ' + id + ' 点击未派发，停手且不重试'); return { ok: false, status: 'dispatch-failed', clicks: rt.clicks, completed: rt.completed }; }
           const reacted = await waitFor(() => {
@@ -1943,7 +1975,35 @@
   }
 
   // solveToday 按服务器给的 HintKey 找对应目标
+  // solveToday 补题时多个任务道具共存，先按卷轴分派。
   async function solveToday() {
+    const text = hintLines();
+    if (text.includes('每日训练没着落')) {
+      await closeScroll();
+      for (const h of ['4539ECB9', 'EECE4566', 'A15F74BA']) {
+        checkStop();
+        const items = byHash(h);
+        if (items.length !== 1 || !await clickElement(items[0])) return false;
+        if (!await waitFor(() => !byHash(h).length && !document.body.classList.contains('loading'), 6000)) return false;
+      }
+      return true;
+    }
+    if (text.includes('凑齐一打孩子')) return spiderSolve();
+    if (text.includes('怪物大餐')) return wobySolve();
+    if (text.includes('照着说明书来探索')) return wxAssemble();
+    if (text.includes('褐色树丛')) return !!(await hatchetCopse()).ok;
+    if (text.includes('追只野鹅')) return !!(await gooseSwap()).ok;
+    if (text.includes('泄了气')) { log('今天是气球任务：' + BALLOONS.label); return !!(await solveBalloons()).ok; }
+    const match = HINTTEXT.find(x => text.includes(x.match));
+    if (match) return solveByKey(match.key);
+    const key = currentHintKey();
+    if ([HANDLERS, LOGS, KNOCKS, PAIRS, TREEGUARDS, SNOWBALLS, MINING, UPGRADE, BEES,
+      LIGHTUP, BEARGER, BEEFALO, MUSHROOMS, MARSHMERMS, CROWBUGS, FIRESTICKS,
+      SANDCASTLES, DEERCLOPS].some(group => Object.hasOwn(group, key))) return solveByKey(key);
+    return solveByArtifacts();
+  }
+
+  async function solveByArtifacts() {
     const finale = finaleScan();
     if (finaleBusy || finale.hint || finale.kind === 'ready') return finaleSolve();
     if (wandaBusy || hintLines().includes('肚里齿轮') || wandaScan().present) return wandaSolve();
@@ -1978,6 +2038,22 @@
       key = hit.key;
       warn('没抓到 HintKey，按提示文认成 ' + key);
     }
+    return solveByKey(key);
+  }
+
+  async function solveByKey(key) {
+    if (key === 'sleepinghounds-hint') {
+      await closeScroll();
+      for (const dog of byHash(HANDLERS[key].hash)) {
+        checkStop();
+        if (sweepFinished()) return true;
+        if (!await clickElement(dog)) return false;
+        await waitReady(500, 6000);
+        if (document.body.classList.contains('loading')) return false;
+      }
+      return sweepFinished() || !byHash(HANDLERS[key].hash).length;
+    }
+    if (FIRESTICKS[key]) return igniteSticks(FIRESTICKS[key]);
     if (SANDCASTLES[key]) { log('今天是沙滩沙坑任务：' + SANDCASTLES[key].label); return buildSandcastles(SANDCASTLES[key]); }
     if (DEERCLOPS[key]) { log('今天是独眼鹿任务：' + DEERCLOPS[key].label); return tapDeerclops(DEERCLOPS[key]); }
     if (CROWBUGS[key]) { log('今天是绿虫与乌鸦任务：' + CROWBUGS[key].label); return clearCrowBugs(CROWBUGS[key]); }
@@ -2182,6 +2258,6 @@
   window.fflastHint = () => lastHint;
 
   hookScroll();
-  log('27.01.01 已加载：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / mapDiff() / refreshHint() / solveToday()；31天最终版 finaleState() / finaleSolve()');
+  log('27.01.01 已加载（2027-01-02 补题修订）：auto() / next() / list() / jumpTo(n) / stop()；辅助 check() / scan() / mapDiff() / refreshHint() / solveToday()；31天最终版 finaleState() / finaleSolve()');
   if (document.visibilityState !== 'visible') warn('当前标签页在后台，请切到前台再跑');
 })();
